@@ -51,14 +51,18 @@ plot(ax, tsm, sm.I1_low_value, tsm, sm.I2_low_value, 'LineWidth', 1);
 ylabel(ax, 'i [A]'), xlabel(ax, 'time [ms]'), legend(ax, 'I_{1,low}', 'I_{2,low}', 'Location', 'eastoutside')
 
 %% Upper middle: v_c regulation vs alignment reference (oscillator time axis)
-ref = cfg.syncCapture;
-reg = meas.regCapture;
-[tRef, VcRef] = oscillatorTime(ref, cfg.f0);
-[tReg, VcReg] = oscillatorTime(reg, cfg.f0);
 regText = 'converged';
 if ~meas.vcRegulated
     regText = 'NOT converged';
 end
+if isempty(cfg.syncCapture) || isempty(meas.regCapture) %v_c regulated by the board: no MATLAB captures to compare
+ax = nexttile(main, 2); axis(ax, 'off');
+title(ax, sprintf('v_c regulated by the board (%s)', regText), 'FontWeight', 'bold');
+else
+ref = cfg.syncCapture;
+reg = meas.regCapture;
+[tRef, VcRef] = oscillatorTime(ref, cfg.f0);
+[tReg, VcReg] = oscillatorTime(reg, cfg.f0);
 tl = tiledlayout(main, 2, 1, 'TileSpacing', 'tight');
 tl.Layout.Tile = 2;
 title(tl, sprintf('v_c regulation (%s) | error %+.3f V rms, %+.3f deg', regText, ...
@@ -70,6 +74,7 @@ ax = nexttile(tl); hold(ax, 'on'), grid(ax, 'on'), box(ax, 'on')
 plot(ax, tRef * 1e3, ref.v_dac, tReg * 1e3, reg.v_dac, '--', 'LineWidth', 1);
 ylabel(ax, 'v_{DAC} [V]'), xlabel(ax, 'time on oscillator axis [ms]')
 legend(ax, sprintf('alignment (M_{AC} %.3f)', ref.Mp_AC), sprintf('regulated (M_{AC} %.3f)', reg.Mp_AC), 'Location', 'eastoutside')
+end
 
 %% Lower middle: MOSFET temperature of each measured PQ point
 ax = nexttile(main, 5); hold(ax, 'on'), grid(ax, 'on'), box(ax, 'on')

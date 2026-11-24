@@ -3,7 +3,17 @@ function figureHandle = fcn_plot_picoscope(channelData, numSamples, timeInterval
 
 numScopes = numel(channelData);
 
-figureHandle = fcn_reuse_figure('PicoScope 4000 Series (A API) - Multi-scope Block Capture'); % one window, updated at each call
+figure_name = 'PicoScope 4000 Series (A API) - Multi-scope Block Capture';
+
+% Reuse figure if already plotted before
+figureHandle = findobj(groot, 'Type', 'figure', 'Name', figure_name);
+if isempty(figureHandle)
+    figureHandle = figure('Name', figure_name, 'NumberTitle', 'off');
+else
+    figureHandle = figureHandle(1);
+    figure(figureHandle);
+    clf(figureHandle);
+end
 
 for s = 1:numScopes
 
@@ -25,7 +35,7 @@ for s = 1:numScopes
 
     hold off;
 
-    title(sprintf('PicoScope %d (%s) - %.3f s/div', s, picoSerialNumbers{s}, secondsPerDivision));
+    title(sprintf('PicoScope %d (%s) capture', s, picoSerialNumbers{s}));
     xlabel('Time (ms)');
 
     uniqueUnits = unique(probeUnit{s});

@@ -12,13 +12,22 @@ tMs = scopeMimicry.t * 1e3;
 hasPower = isfield(scopeMimicry, 'P_board') && isfield(scopeMimicry, 'Q_board');
 numRows = 5 + hasPower;
 
-figureHandle = fcn_reuse_figure('ScopeMimicry measurements'); % one window, updated at each call
+figure_name = 'ScopeMimicry measurements';
+% Reuse figure if already plotted before
+figureHandle = findobj(groot, 'Type', 'figure', 'Name', figure_name);
+if isempty(figureHandle)
+    figureHandle = figure('Name', figure_name, 'NumberTitle', 'off');
+else
+    figureHandle = figureHandle(1);
+    figure(figureHandle);
+    clf(figureHandle);
+end
 
 % AC voltage: V1_low - V2_low, converter terminal voltage (= v_s once the switch is closed)
 subplot(numRows, 1, 1), hold on, grid on, box on
 plot(tMs, scopeMimicry.Vgrid);
 ylabel('Voltage (V)');
-legend('Vgrid \leftrightarrow v_c (v_s when switch closed)', 'Location', 'eastoutside');
+legend('Vgrid (v_c)', 'Location', 'eastoutside');
 title('ScopeMimicry measurements');
 
 % AC currents of both legs
@@ -26,7 +35,7 @@ subplot(numRows, 1, 2), hold on, grid on, box on
 plot(tMs, scopeMimicry.I1_low_value);
 plot(tMs, scopeMimicry.I2_low_value);
 ylabel('Current (A)');
-legend('I1\_low \leftrightarrow i_{c,pos}', 'I2\_low \leftrightarrow i_{c,neg}', 'Location', 'eastoutside');
+legend('I1\_low (i_{c,pos})', 'I2\_low (i_{c,neg})', 'Location', 'eastoutside');
 
 % Teaching sine: voltage reference v_ref followed by the v_c regulation
 subplot(numRows, 1, 3), hold on, grid on, box on
@@ -42,14 +51,14 @@ ylabel('Voltage (V)');
 yyaxis right
 plot(tMs, scopeMimicry.idc);
 ylabel('Current (A)');
-legend('Vdc \leftrightarrow u_{dc}', 'idc \leftrightarrow i_{dc}', 'Location', 'eastoutside');
+legend('u_{dc}', 'i_{dc}', 'Location', 'eastoutside');
 
 % Temperatures (board Temp1 and Temp2)
 subplot(numRows, 1, 5), hold on, grid on, box on
 plot(tMs, scopeMimicry.T1);
 plot(tMs, scopeMimicry.T2);
 ylabel('T (°C)');
-legend('T1 (Temp1)', 'T2 (Temp2)', 'Location', 'eastoutside');
+legend('T1', 'T2', 'Location', 'eastoutside');
 
 % Active and reactive power computed by the board (SOGI + dq on Vgrid and I1_low)
 if hasPower
@@ -57,8 +66,8 @@ if hasPower
     plot(tMs, scopeMimicry.P_board);
     plot(tMs, scopeMimicry.Q_board);
     ylabel('P (W), Q (VAr)');
-    legend(sprintf('P\\_board (mean %.2f W) \\leftrightarrow P_{fft}', mean(scopeMimicry.P_board)), ...
-        sprintf('Q\\_board (mean %.2f VAr) \\leftrightarrow Q_{fft}', mean(scopeMimicry.Q_board)), ...
+    legend(sprintf('P\\_board (mean %.2f W)', mean(scopeMimicry.P_board)), ...
+        sprintf('Q\\_board (mean %.2f VAr)', mean(scopeMimicry.Q_board)), ...
         'Location', 'eastoutside');
 end
 

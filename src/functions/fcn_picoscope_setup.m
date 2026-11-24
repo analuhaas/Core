@@ -65,7 +65,7 @@ for s = 1:numScopes
     probeVoltsPerUnit{s}  = ones(1, numChannelsThisScope);
     probeUnit{s}          = repmat({'V'}, 1, numChannelsThisScope);
 
-    for row = 1:size(picoCfg.currentProbeChannelList, 1)
+    for row = 1:size(picoCfg.currentProbeChannelList, 1) % Sets parameters of current probes
 
         if (strcmp(serial, picoCfg.currentProbeChannelList{row, 1}))
 
@@ -78,7 +78,7 @@ for s = 1:numScopes
 
     end
 
-    for row = 1:size(picoCfg.voltageChannelList, 1)
+    for row = 1:size(picoCfg.voltageChannelList, 1) % Sets parameters of direct voltage measurement
 
         if (strcmp(serial, picoCfg.voltageChannelList{row, 1}))
 
@@ -90,7 +90,7 @@ for s = 1:numScopes
 
     end
 
-    for row = 1:size(picoCfg.diffProbeChannelList, 1)
+    for row = 1:size(picoCfg.diffProbeChannelList, 1) % Sets parameters of voltage measurement using differential probe
 
         if (strcmp(serial, picoCfg.diffProbeChannelList{row, 1}))
 
@@ -109,7 +109,7 @@ for s = 1:numScopes
 
     end
 
-    if (strcmp(serial, picoCfg.dacSerial))
+    if (strcmp(serial, picoCfg.dacSerial)) % Changes dac voltage measurement range smaller than others
 
         channelRangeThisScope(picoCfg.dacChannel) = dacRangeIndex;
         % direct voltage input - probeVoltsPerUnit / probeUnit stay at (1, 'V')

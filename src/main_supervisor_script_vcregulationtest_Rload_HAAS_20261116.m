@@ -250,6 +250,29 @@ fprintf('Vc regulation: Mp = %.4f, phi_m = %+.4f rad\n', Mp, phi_m);
 [Pfft, Qfft, Pdc] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
     Mp, phi_m, Mp_AC, phi_AC, Ts, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vcreg");
 
+%% Command vs(t)=vc(t) (Mp_AC and phi_AC)
+
+%% Converter and PicoScope acquisition, process data - AFTER V_S=V_C ALIGNMENT CHECKPOINT
+
+boardMeas = fcn_converter_acquisition(ts, measurements, MEAS);
+[channelData, numSamples] = fcn_picoscope_acquisition_scopes(ps4000aDeviceObj, numChannels, probeVoltsPerUnit);
+% Start of the regulation, captured by the board when it entered VCREGMODE (not re-armed)
+scopeMimicry = fcn_scope_mimicry_acquisition(ts, con, scopeTs, scopeTimeout_s, false);
+figPico = fcn_plot_picoscope(channelData, numSamples, timeIntervalNanoSeconds, channelLetters, probeUnit, picoSerialNumbers, secondsPerDivision);
+fcn_plot_scope_mimicry(scopeMimicry);
+figVcReg = fcn_plot_scope_vc_regulation(scopeMimicry);
+
+% Operating point reached by the regulation, read on the board
+Mp = ts.read("Measurements/rMp_pu");
+phi_m = ts.read("Measurements/rPhiM_rad");
+Mp_AC = ts.read("Measurements/rMpAC_pu");
+phi_AC = ts.read("Measurements/rPhiAC_rad");
+fprintf('Vc regulation: Mp = %.4f, phi_m = %+.4f rad\n', Mp, phi_m);
+
+% Calculate active, reactive and DC power and save the PQ point
+[Pfft, Qfft, Pdc] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
+    Mp, phi_m, Mp_AC, phi_AC, Ts, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vcreg");
+
 %% Command converter and AC source back to initial configuration
 
 ts.write("Config", struct("wBlinkPeriod_s",1.0));
@@ -282,4 +305,5 @@ input('Current probes: turn off current probes, press enter to continue... ', 's
 addpath('C:\Users\ana\Documents\PhD\Presentations et livrables\Templates_Loic\figure_PP_QUEVAL_20231221\core') % Add figure_PP folder to the path
 
 % %Following tutorial without modifications
-figure_PP(figVcReg,'PQ_points/20261117/vc_regulation_PI_Rload_zoom.png','width',13.125,'height',12) % Export to .png
+figure_PP(figVcReg,'PQ_points/20261117/vc_regulation_PI_switchopen_Scopemimicry.png','width',13.125,'height',12) % Export to .png
+figure_PP(figPico,'PQ_points/20261117/vc_regulation_PI_switchopen_Pico.png','width',13.125,'height',12) % Export to .png

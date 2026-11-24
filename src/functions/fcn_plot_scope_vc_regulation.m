@@ -9,7 +9,16 @@ function figureHandle = fcn_plot_scope_vc_regulation(scopeMimicry)
 tMs = scopeMimicry.t * 1e3;
 Vref = max(abs(scopeMimicry.sine)); % [V peak] amplitude of the teaching sine
 
-figureHandle = fcn_reuse_figure('ScopeMimicry v_c regulation'); % one window, updated at each call
+figure_name = 'ScopeMimicry v_c regulation';
+% Reuse figure if already plotted before
+figureHandle = findobj(groot, 'Type', 'figure', 'Name', figure_name);
+if isempty(figureHandle)
+    figureHandle = figure('Name', figure_name, 'NumberTitle', 'off');
+else
+    figureHandle = figureHandle(1);
+    figure(figureHandle);
+    clf(figureHandle);
+end
 
 % Instantaneous voltages
 subplot(4, 1, 1), hold on, grid on, box on
@@ -25,7 +34,7 @@ plot(tMs, scopeMimicry.vc_error);
 ylabel('Voltage (V)');
 legend(sprintf('v_{ref} - v_c (rms %.3f V)', rms(scopeMimicry.vc_error)), 'Location', 'eastoutside');
 
-% Phasor amplitude and amplitude error
+% Phasor amplitudes and amplitude error
 subplot(4, 1, 3), hold on, grid on, box on
 yyaxis left
 plot(tMs, scopeMimicry.Vc_amplitude);

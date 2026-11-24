@@ -169,6 +169,14 @@ static float32_t Vhigh_sum;
 
 /* [V] Amplitude of the local teaching sine wave */
 static float32_t V_ref = 12*sqrtf(2.0F);
+/* [V] Peak voltage below which the measured phase is not trusted for vc regulation */
+static constexpr float32_t V_MIN = 2.0F * SQRT2;
+/* [V] Sum of sine values over the current grid period window */
+static float32_t sum_sin;
+/* [V] Sum of cosine values over the current grid period window */
+static float32_t sum_cos;
+/* [No unit] Number of samples in the current grid period window */
+static uint32_t window_samples;
 /* [V] Instantaneous v_c regulation error, sine - Vgrid_meas */
 static float32_t vc_error;
 /* [V] Peak amplitude of the v_c phasor, from regulate_vc_to_vref() (once per grid period) */
@@ -261,6 +269,8 @@ static constexpr float32_t Td_vc_phi = 0.0F;
 static constexpr float32_t N_vc_phi = 0.0F;
 static constexpr float32_t lower_bound_vc_phi = -PI;
 static constexpr float32_t upper_bound_vc_phi = PI;
+/* [V] gain of the power amplifier */
+static float32_t VPA_gain = 130.0F/10.0F;
 
 static PidParams pid_vc_M_params = {VC_REG_TS, kp_vc_M, Ti_vc_M, Td_vc_M, N_vc_M,
                                     lower_bound_vc_M, upper_bound_vc_M};
@@ -370,21 +380,11 @@ void update_modulation_sine()
  * The phasor of Vgrid_meas in the frame of the teaching sine is built from a
  * window of one grid period, so Mp and phi_m are corrected once every
  * 20 ms. Needs the switch OPEN: with the switch closed, v_c is imposed by the AC
- * source, Mp can't remove the error and it would ramp up to its limit.
+ * source.
  */
 void regulate_vc_to_vref()
 {
-    /* Leave false while the supervisor writes Mp, and never true together with
-     * the one of regulate_vs_to_vref (both use Vgrid_meas) */
-    static constexpr bool REGULATION_ENABLED = true;
-    /* [V] Peak voltage below which the measured phase is not trusted */
-    static constexpr float32_t V_MIN = 2.0F * SQRT2;
-
-    static float32_t sum_sin;
-    static float32_t sum_cos;
-    static uint32_t window_samples;
-
-    if (!REGULATION_ENABLED || mode != VCREGMODE) {
+    if (mode != VCVMREGMODE && mode != VCVPAREGMODE) {
         sum_sin = 0.0F;
         sum_cos = 0.0F;
         window_samples = 0;
@@ -394,8 +394,6 @@ void regulate_vc_to_vref()
         return;
     }
 
-    /* Called before update_teaching_sine(): phi_sine_modulo is still the phase of the
-     * control step in which Vgrid_meas was read */
     sum_sin += Vgrid_meas * ot_sin(phi_sine_modulo);
     sum_cos += Vgrid_meas * ot_cos(phi_sine_modulo);
     window_samples++;
@@ -412,19 +410,33 @@ void regulate_vc_to_vref()
     sum_cos = 0.0F;
     window_samples = 0;
 
-    /* v_c peak is Mp * Vdc on an H-bridge, so V_ref and V_c are divided by Vdc */
+    /* v_c peak is Mp * Vdc, so V_ref and V_c are divided by Vdc to be normalized */
     const float32_t vdc = control_bus_voltage();
-    Mp = pid_vc_M.calculateWithReturn(V_ref / vdc, V_c / vdc);
+    
     Vc_amplitude = V_c;
     vc_amplitude_error = V_ref - V_c;
 
-    if (V_c > V_MIN) {
-        /* > 0 : v_c leads the reference, so the modulation phase has to go back
-         * (error of the PI = 0 - E_phi) */
-        const float32_t E_phi = atan2f(V_im, V_re);
-        phi_m = pid_vc_phi.calculateWithReturn(0.0F, E_phi);
-        vc_phase_error = E_phi;
+    if (mode == VCVMREGMODE) {
+        Mp = pid_vc_M.calculateWithReturn(V_ref / vdc, V_c / vdc);
+
+        if (V_c > V_MIN) {
+            /* v_c leads the reference, so the modulation phase has to go back (error of the PI = - E_phi) */
+            const float32_t E_phi = atan2f(V_im, V_re);
+            phi_m = pid_vc_phi.calculateWithReturn(0.0F, E_phi);
+            vc_phase_error = E_phi;
+        }
     }
+    if (mode == VCVPAREGMODE) {
+        Mp_AC_source = pid_vc_M.calculateWithReturn(V_ref / VPA_gain, V_c / VPA_gain);
+
+        if (V_c > V_MIN) {
+            /* v_c leads the reference, so the modulation phase has to go back (error of the PI = - E_phi) */
+            const float32_t E_phi = atan2f(V_im, V_re);
+            phi_AC_source = pid_vc_phi.calculateWithReturn(0.0F, E_phi);
+            vc_phase_error = E_phi;
+        }
+    }
+    
 }
 
 /**
@@ -554,8 +566,8 @@ void calculate_power()
     Vab = sogi_v.calc(Vgrid_meas,W0);
     Iab = sogi_i.calc(I1_low_value,W0);
 
-    Vdq = Transform::rotation_to_dqo(Vab, phi_m);
-    Idq = Transform::rotation_to_dqo(Iab, phi_m);
+    Vdq = Transform::rotation_to_dqo(Vab, phi_m_modulo);
+    Idq = Transform::rotation_to_dqo(Iab, phi_m_modulo);
 
     power.d = 0.5F * (Vdq.d * Idq.d + Vdq.q * Idq.q);
     power.q = 0.5F * (Idq.d * Vdq.q - Idq.q * Vdq.d);
@@ -662,7 +674,7 @@ void loop_communication_task()
         case 'g':
             if (!is_downloading) {
                 scope.start();
-                mode_asked = VCREGMODE;
+                mode_asked = VCVMREGMODE;
                 critical_task_counter = 0;
             }
             break;
@@ -724,12 +736,14 @@ void loop_application_task()
             mode = POWERMODE;
             critical_task_counter = 0;
         }
-        if (mode_asked == VCREGMODE) {
-            mode = VCREGMODE;
+        if (mode_asked == VCVMREGMODE) {
+            mode = VCVMREGMODE;
             critical_task_counter = 0;
-            /* Capture the start of the v_c regulation (armed and triggered by the
-             * critical task, same as Config/wScopeArm) */
             scope_arm_asked = 1;
+        }
+        if (mode_asked == VCVPAREGMODE) {
+            mode = VCVPAREGMODE;
+            critical_task_counter = 0;
         }
         // spin.led.turnOn();
         break;
@@ -739,9 +753,29 @@ void loop_application_task()
         }
         // spin.led.toggle();
         break;
-    case VCREGMODE:
+    case VCVMREGMODE:
         if (mode_asked == IDLEMODE) {
             mode = IDLEMODE;
+        }
+        if (mode_asked == VCVPAREGMODE) {
+            /* The PIs now drive Mp_AC and phi_AC: they start from the values in use (no jump) */
+            pid_vc_M.reset(Mp_AC_source);
+            pid_vc_phi.reset(phi_AC_source);
+            mode = VCVPAREGMODE;
+            critical_task_counter = 0;
+        }
+        // spin.led.toggle();
+        break;
+    case VCVPAREGMODE:
+        if (mode_asked == IDLEMODE) {
+            mode = IDLEMODE;
+        }
+        if (mode_asked == VCVMREGMODE) {
+            /* The PIs now drive Mp and phi_m: they start from the values in use (no jump) */
+            pid_vc_M.reset(Mp);
+            pid_vc_phi.reset(phi_m);
+            mode = VCVMREGMODE;
+            critical_task_counter = 0;
         }
         // spin.led.toggle();
         break;
@@ -800,7 +834,7 @@ void loop_critical_task()
             mode = ERRORMODE;
             trigger = true;
         }
-    } else if (mode == VCREGMODE) {
+    } else if (mode == VCVMREGMODE || mode == VCVPAREGMODE) {
         regulate_vc_to_vref();
         update_teaching_sine();
         update_AC_source_sine();

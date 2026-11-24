@@ -88,7 +88,8 @@ enum ConverterState : uint8_t /* Holds the current state of the inverter */
     IDLEMODE = 0,  /* Idle mode: stops the converter power */
     POWERMODE = 1, /* Power mode: drives the H-bridge with sine PWM */
     ERRORMODE = 3,  /* Error mode: indicates an error condition */
-    VCREGMODE = 4, /* Vc regulation mode: regulates the converter AC voltage */
+    VCVMREGMODE = 4, /* Vc regulation mode: regulates the converter AC voltage */
+    VCVPAREGMODE = 5, /* Vc regulation mode: regulates the converter AC voltage */
 };
 /* Variable that main.cpp uses to set in which mode the converter is
  * (IDLE, POWER, ERROR) */

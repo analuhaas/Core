@@ -12,7 +12,4 @@ for name = names
     boardMeas.(name) = ts.read(measurements(name));
 end
 
-% Flush all measurements and their current values at once.
-% disp(ts.read(MEAS));
-
 end

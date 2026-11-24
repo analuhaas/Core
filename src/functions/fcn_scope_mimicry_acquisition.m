@@ -1,4 +1,4 @@
-function [scopeMimicry, scopeNames, scopeData] = fcn_scope_mimicry_acquisition(ts, con, scopeTs, timeout_s, arm)
+function [scopeMimicry] = fcn_scope_mimicry_acquisition(ts, con, scopeTs, timeout_s, arm)
 %FCN_SCOPE_MIMICRY_ACQUISITION captures and retrieves the board's ScopeMimicry buffer
 %   The capture is armed and the dump is asked over ThingSet (Config/wScopeArm,
 %   Config/wScopeDump), and the data are read on the board's console port,
@@ -25,18 +25,19 @@ if nargin < 5
     arm = true;
 end
 
-% Arm and trigger a new capture, then wait until it is complete
+% Trigger a new capture if arm == true, if false, uses gets last board
+% capture triggered on MODE change
 flush(con);
 if arm
     ts.write("Config", struct("wScopeArm", 1));
 end
 t0 = tic;
-while true
+while true % Wait until new capture is complete
     scopeState = ts.read("Measurements/rScopeState");
     if isstring(scopeState) || ischar(scopeState)
-        scopeState = str2double(scopeState); % garbled response: NaN, treated as not ready
+        scopeState = str2double(scopeState); % NaN treated as not ready
     end
-    if isequal(scopeState, 2)
+    if scopeState == 2
         break;
     end
     if toc(t0) > timeout_s
@@ -54,7 +55,7 @@ while ~contains(txt, "end record")
     if con.NumBytesAvailable > 0
         txt = txt + string(read(con, con.NumBytesAvailable, "char"));
     else
-        pause(0.05);
+        pause(0.05); %To avoid storing data when there is no data being dumped
     end
     if toc(t0) > timeout_s
         error('ScopeMimicry: dump not complete after %.1f s.', timeout_s);

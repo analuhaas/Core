@@ -36,7 +36,7 @@ fprintf('Enabled channels: %s\n', channelLetters(enabledChannels + 1));
 % Set device resolution (PicoScope 4444 only)
 
 if (ps4000aDeviceObj.isFlexResDevice == PicoConstants.TRUE)
-    [status.setResolution] = invoke(ps4000aDeviceObj, 'ps4000aSetDeviceResolution', 14);
+    [status.setResolution] = invoke(ps4000aDeviceObj, 'ps4000aSetDeviceResolution', 14); %14 bits resolution
 end
 
 % ------------------------------------------------------------------
@@ -77,7 +77,7 @@ while (true)
         invoke(ps4000aDeviceObj, 'ps4000aGetTimebase2', timebaseIndex, 0);
 
     if (statusGetTimebase2 == PicoStatus.PICO_OK && ...
-            double(timeIntervalNanoSeconds) >= desiredSampleIntervalNs)
+            double(timeIntervalNanoSeconds) >= desiredSampleIntervalNs) % Considers the desiredSampleIntervalNs as the maximum sample interval accepted. This line should change if considered as minimum
         break;
     end
 
