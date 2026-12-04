@@ -8,5 +8,6 @@ src/Data_records/*
 __pycache__/
 *.pyc
 thingset_objects.json
-src/PQ_points/
+src/PQ_points/*
+!src/PQ_points/20261203_PQsearch/
 src/PQpoint_*.mat
