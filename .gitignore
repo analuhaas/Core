@@ -7,5 +7,6 @@ old
 src/Data_records/*
 __pycache__/
 *.pyc
-thingset_objects.jsonsrc/PQ_points/
+thingset_objects.json
+src/PQ_points/
 src/PQpoint_*.mat
