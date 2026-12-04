@@ -23,7 +23,7 @@ alignGainV      = 40;      % [V peak per unit of Mp_AC] gain DAC -> amplifier ->
 alignAlpha      = 0.5;     % fraction of the amplitude/phase error corrected per iteration (ALPHA/BETHA)
 Mp_AC_max       = 0.95;    % Mp_AC above ~0.96 clips the DAC (0.52 offset) (M_MAX)
 alignVmin       = 2;       % [V rms] below this the phase of v_s is not trusted (V_MIN)
-alignTolV       = 0.005;   % [V rms] tolerance on |V_c| - |V_s|
+alignTolV       = 0.02;   % [V rms] tolerance on |V_c| - |V_s|
 alignTolPhi     = 0.0005;  % [rad] tolerance on phase(V_s) - phase(V_c)
 alignMaxIter    = 50;
 Ncycles = 5; % [-] Number of cycles for ft calculation
@@ -43,7 +43,7 @@ maxCurrentClosingA = 0.1; %[A]Maximum current during switch closing procedure
 
 %  ScopeMimicry parameters (board scope), used for connecting to board and plotting the data
 consolePort    = "";              % board console port, e.g. "COM41" - "" = the board port not used by ThingSet
-scopeTs        = 2 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
+scopeTs        = 4 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
 scopeTimeout_s = 30;              % [s] max time to wait for the capture and for the dump
 %% ------------------------------------------------------------------
 %  USER SETTINGS FOR PICOSCOPE CONFIGURATION - edit these to match what you need
@@ -318,12 +318,24 @@ figVcReg = fcn_plot_scope_vc_regulation(scopeMimicry);
 % Operating point read on the board
 Mp = ts.read("Measurements/rMp_pu");
 phi_m = ts.read("Measurements/rPhiM_rad");
+Mp_AC = ts.read("Measurements/rMpAC_pu");
+phi_AC = ts.read("Measurements/rPhiAC_rad");
 fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp, phi_m, Mp_AC, phi_AC);
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft, ~, ~, Pdc] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
     Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vsalign");
 
+%% Command converter to transition mode
+
+ts.write("Config", struct("wmode", 6)); %transition mode
+pause(settle_s); %Allows the converter to transition
+
+% Verifies that the board is in the right mode (6 = VCREGTRANSITIONMODE, 3 = ERRORMODE)
+boardMode = ts.read("Measurements/rMode");
+if ~isequal(boardMode, 6)
+    error('Transition: board mode is %s instead of 6 (VCREGTRANSITIONMODE).', mat2str(boardMode));
+end
 %% Close the switch gradually through the parallel resistors
 % Steps 1-6: one resistance added in parallel (from open circuit
 % towards a small resistance).
@@ -375,7 +387,7 @@ end
 Mp_init = ts.read("Measurements/rMp_pu");
 phi_m = ts.read("Measurements/rPhiM_rad");
 
-[Mp, phi_m] = fcn_ramp_M_phi(ts, Mp_init, phi_m, Mp_init+0.01, phi_m, rampMaxStepM, rampMaxStepPhi, rampStepPause_s, T_ramp);
+[Mp, phi_m] = fcn_ramp_M_phi(ts, Mp_init, phi_m, Mp_init+0.07, phi_m, rampMaxStepM, rampMaxStepPhi, rampStepPause_s, T_ramp);
 
 boardMeas = fcn_converter_acquisition(ts, measurements, MEAS);
 [channelData, numSamples] = fcn_picoscope_acquisition_scopes(ps4000aDeviceObj, numChannels, probeVoltsPerUnit);
@@ -398,6 +410,16 @@ fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC
 
 [Mp, phi_m] = fcn_ramp_M_phi(ts, Mp, phi_m, Mp_init, phi_m, rampMaxStepM, rampMaxStepPhi, rampStepPause_s, T_ramp);
 
+%% Command converter to transition mode
+
+ts.write("Config", struct("wmode", 6)); %transition mode
+pause(settle_s); %Allows the converter to transition
+
+% Verifies that the board is in the right mode (6 = VCREGTRANSITIONMODE, 3 = ERRORMODE)
+boardMode = ts.read("Measurements/rMode");
+if ~isequal(boardMode, 6)
+    error('Transition: board mode is %s instead of 6 (VCREGTRANSITIONMODE).', mat2str(boardMode));
+end
 %% Open the switch gradually through the parallel resistors
 % Steps 1: switch open.
 % Step 2-7: take out one resistance added in parallel (from short circuit

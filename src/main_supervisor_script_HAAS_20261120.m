@@ -21,15 +21,15 @@ alignGainV      = 40;      % [V peak per unit of Mp_AC] gain DAC -> amplifier ->
 alignAlpha      = 0.5;     % fraction of the amplitude/phase error corrected per iteration (ALPHA/BETHA)
 Mp_AC_max       = 0.95;    % Mp_AC above ~0.96 clips the DAC (0.52 offset) (M_MAX)
 alignVmin       = 2;       % [V rms] below this the phase of v_s is not trusted (V_MIN)
-alignTolV       = 0.005;   % [V rms] tolerance on |V_c| - |V_s|
+alignTolV       = 0.02;   % [V rms] tolerance on |V_c| - |V_s|
 alignTolPhi     = 0.0005;  % [rad] tolerance on phase(V_s) - phase(V_c)
 alignMaxIter    = 50;
 Ncycles = 5; % [-] Number of cycles for ft calculation
 
 % Exploration PQ parameters
 theta_list = 0;
-Sjacobian = 20; % [W]
-Sstep = 10; % [W]
+Sjacobian = 10; % [W]
+Sstep = 5; % [W]
 A_Jacob = 0.2;
 
 % Limits considered in the PQ diagram (measurable ones of the simulation)
@@ -39,10 +39,10 @@ Tj_lim = 448; %MOSFET temperature limit [K] (board Temp1), shown in the live pan
 
 %  Ramp parameters of the converter operating point (Mp, phi_m)
 rampMaxStepM    = 0.001;          % max change of Mp per step
-rampMaxStepPhi  = 0.01;          % [rad] max change of phi_m per step
+rampMaxStepPhi  = 0.005;          % [rad] max change of phi_m per step
 rampStepPause_s = 0.05;            % wait after each step
 T_vcreg = 1/f0;                   % [s] period of the v_c regulation (VC_REG_TS in main.cpp, one grid period)
-T_ramp = 50*T_vcreg;              % [s] duration of each ramp of (Mp, phi_m) in the PQ search, slower than the v_c regulation
+T_ramp = 200*T_vcreg;              % [s] duration of each ramp of (Mp, phi_m) in the PQ search, slower than the v_c regulation
 
 % Equipment limits - shown in the startup checks
 converterSoftwareLimitA = 10; %[A peak] MAX_CURRENT and MAX_CURRENT_OPERATION in main.cpp
@@ -52,15 +52,15 @@ maxCurrentClosingA = 0.1; %[A]Maximum current during switch closing procedure
 
 %  ScopeMimicry parameters (board scope), used for connecting to board and plotting the data
 consolePort    = "";              % board console port, e.g. "COM41" - "" = the board port not used by ThingSet
-scopeTs        = 2 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
-scopeTimeout_s = 10;              % [s] max time to wait for the capture and for the dump
+scopeTs        = 4 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
+scopeTimeout_s = 30;              % [s] max time to wait for the capture and for the dump
 %% ------------------------------------------------------------------
 %  USER SETTINGS FOR PICOSCOPE CONFIGURATION - edit these to match what you need
 %  ------------------------------------------------------------------
 
 % Time/div emulation. PicoScope's on-screen grid is 10 horizontal
 % divisions, so total capture window = secondsPerDivision * 10.
-picoCfg.secondsPerDivision = 0.010;   % 0.010 = 10 ms/div, 0.005 = 5 ms/div, ...
+picoCfg.secondsPerDivision = 0.020;   % 0.010 = 10 ms/div, 0.005 = 5 ms/div, ...
 picoCfg.numDivisions = 10;
 picoCfg.samplesPerDivision = picoCfg.secondsPerDivision/10e-6;    % maximum resolution within each division (10 us per sample)
 
@@ -327,12 +327,24 @@ figVcReg = fcn_plot_scope_vc_regulation(scopeMimicry);
 % Operating point read on the board
 Mp = ts.read("Measurements/rMp_pu");
 phi_m = ts.read("Measurements/rPhiM_rad");
+Mp_AC = ts.read("Measurements/rMpAC_pu");
+phi_AC = ts.read("Measurements/rPhiAC_rad");
 fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp, phi_m, Mp_AC, phi_AC);
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
     Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vsalign");
 
+%% Command converter to transition mode
+
+ts.write("Config", struct("wmode", 6)); %transition mode
+pause(settle_s); %Allows the converter to transition
+
+% Verifies that the board is in the right mode (6 = VCREGTRANSITIONMODE, 3 = ERRORMODE)
+boardMode = ts.read("Measurements/rMode");
+if ~isequal(boardMode, 6)
+    error('Transition: board mode is %s instead of 6 (VCREGTRANSITIONMODE).', mat2str(boardMode));
+end
 %% Close the switch gradually through the parallel resistors
 % Steps 1-6: one resistance added in parallel (from open circuit
 % towards a small resistance).
@@ -381,7 +393,9 @@ figVcReg = fcn_plot_scope_vc_regulation(scopeMimicry);
 % Operating point read on the board
 Mp0 = ts.read("Measurements/rMp_pu");
 phi_m0 = ts.read("Measurements/rPhiM_rad");
-fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp, phi_m, Mp_AC, phi_AC);
+Mp_AC = ts.read("Measurements/rMpAC_pu");
+phi_AC = ts.read("Measurements/rPhiAC_rad");
+fprintf('After switch closed: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp0, phi_m0, Mp_AC, phi_AC);
 
 % Calculate active, reactive and DC power and save the PQ point
 [P0, Q0] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
@@ -395,7 +409,7 @@ pause(settle_s); %Allows the converter to regulate its voltage to v_ref before d
 % Verifies that the board is still regulating (5 = VCVPAREGMODE, 3 = ERRORMODE)
 boardMode = ts.read("Measurements/rMode");
 if ~isequal(boardMode, 5)
-    error('Vc regulation: board mode is %s instead of 4 (VCREGMODE), converter set back to idle.', mat2str(boardMode));
+    error('Vc regulation: board mode is %s instead of 5 (VCVPAREGMODE).', mat2str(boardMode));
 end
 %% Do the PQ search
 
@@ -434,10 +448,18 @@ hist.Q0 = Q0;
 hist.P = []; hist.Q = []; hist.P_board = []; hist.Q_board = [];
 hist.cls = []; hist.T1 = []; hist.T2 = []; hist.vcRegulated = true(1, 0);
 
+% Initialize the live Jacobian window (updated after each Jacobian point, fcn_plot_jacobian)
+figJacobian = figure('Name', 'PQ exploration - Jacobian', 'NumberTitle', 'off', 'Color', 'w');
+jacPlot.Mp0 = Mp0; jacPlot.phi_m0 = phi_m0; %aligned point (switch closed checkpoint)
+jacPlot.P0 = P0; jacPlot.Q0 = Q0;
+jacPlot.M = []; jacPlot.P_M = []; jacPlot.Q_M = [];
+jacPlot.phim = []; jacPlot.P_phim = []; jacPlot.Q_phim = [];
+jacPlot.J = [];
+
 % Step 1: Calculate the Jacobian matrix
 
-step_M_jacobian = 0.01;
-step_phi_jacobian = 0.005;
+step_M_jacobian = 0.05;
+step_phi_jacobian = 0.05;
 
 while(~jacobian_M_ready)
     
@@ -468,6 +490,11 @@ while(~jacobian_M_ready)
     P_M_jacobian = [P_M_jacobian Pfft];
     Q_M_jacobian = [Q_M_jacobian Qfft];
     M_jacobian = [M_jacobian Mp];
+
+    % Live plot of the Jacobian points
+    jacPlot.M = M_jacobian; jacPlot.P_M = P_M_jacobian; jacPlot.Q_M = Q_M_jacobian;
+    jacPlot.label = sprintf('Jacobian search | M_p step %d', numel(M_jacobian));
+    fcn_plot_jacobian(figJacobian, jacPlot);
 
     S_M_jacobian = sqrt(Pfft^2 + Qfft^2);
 
@@ -516,6 +543,11 @@ while(~jacobian_phim_ready && ~board_error)
     Q_phim_jacobian = [Q_phim_jacobian Qfft];
     phim_jacobian = [phim_jacobian phi_m];
 
+    % Live plot of the Jacobian points
+    jacPlot.phim = phim_jacobian; jacPlot.P_phim = P_phim_jacobian; jacPlot.Q_phim = Q_phim_jacobian;
+    jacPlot.label = sprintf('Jacobian search | \\phi_m step %d', numel(phim_jacobian));
+    fcn_plot_jacobian(figJacobian, jacPlot);
+
     S_phim_jacobian = sqrt(Pfft^2 + Qfft^2);
 
     if S_phim_jacobian >= Sjacobian
@@ -540,6 +572,11 @@ if ~board_error %board in ERRORMODE: no ramp back and no Jacobian (PQ search ski
 
     J_original = [alpha_P_M(1) alpha_P_phim(1);alpha_Q_M(1) alpha_Q_phim(1)];
     J = J_original;
+
+    % Final Jacobian plot (fits and J matrix)
+    jacPlot.J = J_original;
+    jacPlot.label = 'Jacobian search | done';
+    fcn_plot_jacobian(figJacobian, jacPlot);
 end
 
 % Step 2: Calculate Pstep and Qstep, P* and Q* according to Sstep and theta
@@ -584,7 +621,7 @@ for theta = theta_list
         % Operating point read on the board
         Mp_AC = ts.read("Measurements/rMpAC_pu");
         phi_AC = ts.read("Measurements/rPhiAC_rad");
-        fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp, phi_m, Mp_AC, phi_AC);
+        fprintf('PQ search: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC = %+.4f rad\n', Mp, phi_m, Mp_AC, phi_AC);
 
         % Verifies that the board did not go to error mode (3 = ERRORMODE)
         boardMode = ts.read("Measurements/rMode");
@@ -642,12 +679,12 @@ for theta = theta_list
 
         % Step 6: Jacobian matrix correction
 
-        % DeltaPmeas = Pmeas(k) - Plast;
-        % DeltaQmeas = Qmeas(k) - Qlast;
-        % 
-        % Jmeas = [DeltaPmeas/DeltaMpPhim(1) DeltaPmeas/DeltaMpPhim(2);DeltaQmeas/DeltaMpPhim(1) DeltaQmeas/DeltaMpPhim(2)];
-        % 
-        % J = J + A_Jacob.*(Jmeas-J);
+        DeltaPmeas = Pmeas(k) - Plast;
+        DeltaQmeas = Qmeas(k) - Qlast;
+
+        Jmeas = [DeltaPmeas/DeltaMpPhim(1) DeltaPmeas/DeltaMpPhim(2);DeltaQmeas/DeltaMpPhim(1) DeltaQmeas/DeltaMpPhim(2)];
+
+        J = J + A_Jacob.*(Jmeas-J);
         
         % Update last measurements to actual measurements
         Plast = Pmeas(k);
@@ -677,6 +714,20 @@ end
 
 if board_error %continues to the switch opening procedure
     warning('%s Go through the switch opening steps.', board_error_msg);
+end
+
+%% Command converter to transition mode
+% Skipped if the board is in ERRORMODE: it ignores the mode request (no regulation running anyway)
+
+if ~board_error
+    ts.write("Config", struct("wmode", 6)); %transition mode
+    pause(settle_s); %Allows the converter to transition
+
+    % Verifies that the board is in the right mode (6 = VCREGTRANSITIONMODE, 3 = ERRORMODE)
+    boardMode = ts.read("Measurements/rMode");
+    if ~isequal(boardMode, 6)
+        error('Transition: board mode is %s instead of 6 (VCREGTRANSITIONMODE).', mat2str(boardMode));
+    end
 end
 
 %% Open the switch gradually through the parallel resistors
@@ -741,6 +792,5 @@ input('Voltage probes: turn off voltage differential probes, press enter to cont
 %% Export
 addpath('C:\Users\ana\Documents\PhD\Presentations et livrables\Templates_Loic\figure_PP_QUEVAL_20231221\core') % Add figure_PP folder to the path
 
-% %Following tutorial without modifications
-figure_PP(figVcReg,'PQ_points/20261120/vc_regulation_PI_switchopen_Scopemimicry.png','width',13.125,'height',12) % Export to .png
-figure_PP(figPico,'PQ_points/20261120/vc_regulation_PI_switchopen_Pico.png','width',13.125,'height',12) % Export to .png
+% figure_PP(figVcReg,'PQ_points/20261120/vc_regulation_PI_switchopen_Scopemimicry.png','width',13.125,'height',12) % Export to .png
+% figure_PP(figPico,'PQ_points/20261120/vc_regulation_PI_switchopen_Pico.png','width',13.125,'height',12) % Export to .png

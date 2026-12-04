@@ -35,7 +35,7 @@ acSourceLimitA = 9; %[A] AC source (Philibert) current limit
 
 %  ScopeMimicry parameters (board scope), used for connecting to board and plotting the data
 consolePort    = "";              % board console port, e.g. "COM41" - "" = the board port not used by ThingSet
-scopeTs        = 2 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
+scopeTs        = 4 * 100e-6;      % [s] ScopeMimicry sample time (SCOPE_DECIMATION * CONTROL_TASK_PERIOD_US in main.cpp)
 scopeTimeout_s = 10;              % [s] max time to wait for the capture and for the dump
 %% ------------------------------------------------------------------
 %  USER SETTINGS FOR PICOSCOPE CONFIGURATION - edit these to match what you need

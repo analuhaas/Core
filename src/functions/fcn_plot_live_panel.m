@@ -3,8 +3,11 @@ function fcn_plot_live_panel(fig, meas, hist, cfg)
 %maximized window, 2 x 3 tiles, updated after each point)
 %   Upper left:   PicoScope curves (v_s, v_c / i_c_pos, i_c_neg)
 %   Lower left:   ScopeMimicry curves (Vgrid / I1_low, I2_low)
-%   Upper middle: v_c after the regulation vs its reference from the alignment,
-%                 with the DAC voltages, on the internal oscillator time axis
+%   Upper middle: v_c regulated by the board (no syncCapture): ScopeMimicry
+%                 v_ref (sine) and v_c (Vgrid), d and q errors E_d, E_q of the
+%                 dq PIs. Regulation by MATLAB (older scripts): v_c after
+%                 the regulation vs its reference from the alignment, with the
+%                 DAC voltages, on the internal oscillator time axis
 %   Lower middle: MOSFET temperature of each measured PQ point
 %   Upper right:  PQ diagram (aligned point, grey/red/black points, board P/Q)
 %   Lower right:  values of the last point, PicoScope vs ScopeMimicry
@@ -56,8 +59,17 @@ if ~meas.vcRegulated
     regText = 'NOT converged';
 end
 if isempty(cfg.syncCapture) || isempty(meas.regCapture) %v_c regulated by the board: no MATLAB captures to compare
-ax = nexttile(main, 2); axis(ax, 'off');
-title(ax, sprintf('v_c regulated by the board (%s)', regText), 'FontWeight', 'bold');
+tl = tiledlayout(main, 2, 1, 'TileSpacing', 'tight');
+tl.Layout.Tile = 2;
+title(tl, sprintf('v_c regulation by the board (%s) | mean E_d %+.3f V, E_q %+.3f V', regText, ...
+    mean(sm.E_d), mean(sm.E_q)), 'FontWeight', 'bold');
+ax = nexttile(tl); hold(ax, 'on'), grid(ax, 'on'), box(ax, 'on')
+plot(ax, tsm, sm.sine, tsm, sm.Vgrid, '--', 'LineWidth', 1);
+ylabel(ax, 'v [V]'), legend(ax, 'v_{ref} (sine)', 'v_c (Vgrid)', 'Location', 'eastoutside'), ylim(ax, [-20 20])
+ax = nexttile(tl); hold(ax, 'on'), grid(ax, 'on'), box(ax, 'on')
+plot(ax, tsm, sm.E_d, tsm, sm.E_q, 'LineWidth', 1);
+ylabel(ax, 'error [V]'), xlabel(ax, 'time [ms]')
+legend(ax, 'E_d = V_{ref} - V_d', 'E_q = 0 - V_q', 'Location', 'eastoutside')
 else
 ref = cfg.syncCapture;
 reg = meas.regCapture;
@@ -95,14 +107,10 @@ hPQ(1) = plot(ax, [NaN, hist.P0], [NaN, hist.Q0], 'ob', 'MarkerSize', 9);
 hPQ(2) = plot(ax, [NaN, hist.P(hist.cls == 0)], [NaN, hist.Q(hist.cls == 0)], '.', 'Color', [0.6 0.6 0.6], 'MarkerSize', 14);
 hPQ(3) = plot(ax, [NaN, hist.P(hist.cls == 1)], [NaN, hist.Q(hist.cls == 1)], '.r', 'MarkerSize', 14);
 hPQ(4) = plot(ax, [NaN, hist.P(hist.cls == 2)], [NaN, hist.Q(hist.cls == 2)], 'xk', 'MarkerSize', 10, 'LineWidth', 1.5);
-hPQ(5) = plot(ax, [NaN, hist.P_board], [NaN, hist.Q_board], 'd', 'Color', [0 0.447 0.741], 'MarkerSize', 5);
-hPQ(6) = plot(ax, [NaN, hist.P(~hist.vcRegulated)], [NaN, hist.Q(~hist.vcRegulated)], 'om', 'MarkerSize', 9);
-hPQ(7) = plot(ax, [NaN, meas.P], [NaN, meas.Q], 'p', 'Color', [0.929 0.694 0.125], 'MarkerSize', 12, 'LineWidth', 1.2); %last point
 PQ_lim = max([5, ceil(max(abs([hist.P, hist.Q, hist.P_board, hist.Q_board, meas.P, meas.Q])) / 5) * 5 + 5]);
 xlim(ax, [-PQ_lim PQ_lim]), ylim(ax, [-PQ_lim PQ_lim])
 xlabel(ax, 'P_c [W]'), ylabel(ax, 'Q_c [VAr]'), title(ax, sprintf('PQ diagram | %d points', numel(hist.P)))
-legend(hPQ, {'aligned point', 'grey point', 'red point', 'black point (constraint)', 'board (ScopeMimicry)', ...
-    'v_c not regulated', 'last point'}, 'Location', 'eastoutside')
+legend(hPQ, {'aligned point', 'grey point', 'red point', 'black point (constraint)'}, 'Location', 'eastoutside')
 
 %% Lower right: values of the last point
 ax = nexttile(main, 6); axis(ax, 'off'); title(ax, 'Last point values');

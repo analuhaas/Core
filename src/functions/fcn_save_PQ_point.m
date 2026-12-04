@@ -1,19 +1,7 @@
 function [Pfft, Qfft, P_board, Q_board, Pdc, eta, Icpos_rms, TJ, meas, fileName] = fcn_save_PQ_point(channelData, chIdx, boardMeas, Mp, phi_m, Mp_AC, phi_AC, Ts, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, stage, extraVars)
-%FCN_SAVE_PQ_POINT calculates the active and reactive power (FFT method) and
+%FCN_SAVE_PQ_POINT calculates the active and reactive power and
 %the DC-side power of the measured PQ point and saves it, one file per
 %point named by date and time
-%   channelData: curves of both PicoScopes from fcn_picoscope_acquisition_scopes
-%   chIdx: channel indices - PicoScope 1: Icpos, Vdac, Vs, Vc
-%                            PicoScope 2: Udc, Idc, Icneg, Vs2
-%   boardMeas: board measurements from fcn_converter_acquisition
-%   Mp, phi_m, Mp_AC, phi_AC: commanded operating point
-%   scopeMimicry (optional): board ScopeMimicry capture from
-%   fcn_scope_mimicry_acquisition, saved in the same file as one variable
-%   per channel, prefixed "sm_" (e.g. sm_Vgrid), with its time vector t_sm
-%   stage (optional): text added at the end of the file name and saved as
-%   the variable stage, e.g. "before_vcreg" / "after_vcreg"
-%   extraVars (optional): struct whose fields are saved as variables in the
-%   same file (e.g. the v_c regulation reference and history)
 
 % PicoScope 1 (KP306/0011)
 i_c_pos = channelData{1}{chIdx.Icpos}; % [A] AC current, positive conductor
@@ -27,8 +15,8 @@ i_dc = channelData{2}{chIdx.Idc}; % [A] DC-side current
 i_c_neg = channelData{2}{chIdx.Icneg}; % [A] AC current, negative conductor
 v_s_2 = channelData{2}{chIdx.Vs2}; % [V] AC source voltage (to align both scopes if needed)
 
-% AC power from v_c and i_c_pos (must come from same scope).
-% DC power from u_dc and i_dc (must come from same scope).
+% AC power from v_c and i_c_pos (must come from same scope for good calculations).
+% DC power from u_dc and i_dc (must come from same scope for good calculations).
 %% Calculate power data with SOGI method (same as in the board got from scopemimicry)
 
 w0 = 2*pi*f0;
@@ -67,7 +55,7 @@ v_c_q = - v_c_alpha .* sin_theta + v_c_beta .* cos_theta;
 i_c_pos_d = i_c_pos_alpha .* cos_theta + i_c_pos_beta .* sin_theta;
 i_c_pos_q = - i_c_pos_alpha .* sin_theta + i_c_pos_beta .* cos_theta;
 
-n_per = round(1/(f0*Ts));                 % samples in one period
+n_per = round(1/(f0*Ts));                 % samples in last period
 idx = numel(t) - n_per + 1:numel(t);
 v_c_d     = v_c_d(idx);
 v_c_q     = v_c_q(idx);
@@ -110,7 +98,7 @@ rms(v_c);
 rms(i_c_pos);
 S = rms(v_c) * rms(i_c_pos);
 Peq = mean(v_c .* i_c_pos).*ones(length(S),1);
-Qeq = sqrt(S.^2 - Peq.^2);
+Qeq = sqrt(S.^2 - Peq.^2); %only positive values - compare in absolute value
 
 %% Calculate DC-side power
 

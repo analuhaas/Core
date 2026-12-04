@@ -90,6 +90,9 @@ enum ConverterState : uint8_t /* Holds the current state of the inverter */
     ERRORMODE = 3,  /* Error mode: indicates an error condition */
     VCVMREGMODE = 4, /* Vc regulation mode: regulates the converter AC voltage */
     VCVPAREGMODE = 5, /* Vc regulation mode: regulates the converter AC voltage */
+    VCREGTRANSITIONMODE = 6, /* Transition between VCVMREGMODE and VCVPAREGMODE (switch closing/opening):
+                              * PWM on, Mp, phi_m, Mp_AC_source and phi_AC_source held at the values
+                              * of the last regulation (no PI action) */
 };
 /* Variable that main.cpp uses to set in which mode the converter is
  * (IDLE, POWER, ERROR) */

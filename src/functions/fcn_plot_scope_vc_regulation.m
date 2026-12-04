@@ -1,8 +1,9 @@
 function figureHandle = fcn_plot_scope_vc_regulation(scopeMimicry)
 %FCN_PLOT_SCOPE_VC_REGULATION plots the v_c regulation channels of the board ScopeMimicry
 %   v_ref (sine) and v_c (Vgrid) with their instantaneous difference, then the
-%   phasor values computed by regulate_vc_to_vref() once per grid period
-%   (20 ms): |V_c| with |V_ref|, the amplitude error E_M and the phase error E_phi.
+%   values computed by regulate_vc_to_vref() in the dq frame (every 100 us):
+%   |V_c| with V_ref, and the errors E_d = V_ref - V_d and E_q = 0 - V_q seen
+%   by the d and q PIs.
 %
 %   scopeMimicry: struct from fcn_scope_mimicry_acquisition (t + one field per channel)
 
@@ -34,22 +35,20 @@ plot(tMs, scopeMimicry.vc_error);
 ylabel('Voltage (V)');
 legend(sprintf('v_{ref} - v_c (rms %.3f V)', rms(scopeMimicry.vc_error)), 'Location', 'eastoutside');
 
-% Phasor amplitudes and amplitude error
+% Phasor amplitude
 subplot(4, 1, 3), hold on, grid on, box on
-yyaxis left
 plot(tMs, scopeMimicry.Vc_amplitude);
 yline(Vref, '--');
 ylabel('Voltage (V peak)');
-yyaxis right
-plot(tMs, scopeMimicry.E_M);
-ylabel('E_M (V)');
-legend('|V_c|', '|V_{ref}|', 'E_M = |V_{ref}| - |V_c|', 'Location', 'eastoutside');
+legend('|V_c|', 'V_{ref}', 'Location', 'eastoutside');
 
-% Phase error
+% d and q errors (inputs of the PIs)
 subplot(4, 1, 4), hold on, grid on, box on
-plot(tMs, rad2deg(scopeMimicry.E_phi));
-ylabel('E_\phi (deg)');
-legend('E_\phi = \phi_{V_c} - \phi_{V_{ref}}', 'Location', 'eastoutside');
+plot(tMs, scopeMimicry.E_d);
+plot(tMs, scopeMimicry.E_q);
+ylabel('Error (V)');
+legend(sprintf('E_d = V_{ref} - V_d (mean %+.3f V)', mean(scopeMimicry.E_d)), ...
+    sprintf('E_q = 0 - V_q (mean %+.3f V)', mean(scopeMimicry.E_q)), 'Location', 'eastoutside');
 
 xlabel('Time (ms)');
 drawnow;

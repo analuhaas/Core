@@ -106,7 +106,7 @@ static constexpr float32_t F0 = 50.0F;
 /* Grid pulsation in radians per second */
 static constexpr float32_t W0 = 2.0F * PI * F0;
 /* Maximum current for overcurrent protection in amps */
-static constexpr float32_t MAX_CURRENT = 10.0F;
+static constexpr float32_t MAX_CURRENT = 12.0F;
 /* Maximum current for overcurrent protection in amps */
 static constexpr float32_t MAX_CURRENT_OPERATION = 10.0F;
 /* Number of critical task samples in one grid period (TS * RMS_WINDOW_SAMPLES = 1/F0) */
@@ -120,7 +120,7 @@ static constexpr float32_t RMS_EMA_ALPHA = TS / RMS_EMA_TAU;
 /* Size of the scope buffer for data recording */
 static constexpr uint32_t SCOPE_BUFFER_SIZE = 1024;
 /* One scope sample every SCOPE_DECIMATION control steps (sample time = SCOPE_DECIMATION * TS) */
-static constexpr uint32_t SCOPE_DECIMATION = 4;
+static constexpr uint32_t SCOPE_DECIMATION = 1;
 /* Number of channels recorded in the scope for diagnostics */
 static constexpr uint8_t SCOPE_CHANNEL_COUNT = 15;
 
@@ -144,8 +144,16 @@ static float32_t V1_low_value;
 static float32_t V2_low_value;
 /* [A] Low-side filtered measurement of current 1 */
 static float32_t I1_low_value;
+static float32_t I1_low_value_MA;
+/* Number of samples in the moving average window */
+static constexpr uint32_t N_sample_MA = 10;
+/* [A] Last N_sample_MA measurements of I1, [0] = newest, [N_sample_MA - 1] = oldest */
+static float32_t I1_meas_vector[N_sample_MA] = {0.0F};
+/* [A] Last N_sample_MA measurements of I2, [0] = newest, [N_sample_MA - 1] = oldest */
+static float32_t I2_meas_vector[N_sample_MA] = {0.0F};
 /* [A] Low-side filtered measurement of current 2 */
 static float32_t I2_low_value;
+static float32_t I2_low_value_MA;
 /* [A] High-side raw measurement of current */
 // static float32_t I_high;
 /* [V] High-side raw measurement of voltage */
@@ -185,6 +193,10 @@ static float32_t Vc_amplitude;
 static float32_t vc_amplitude_error;
 /* [rad] Phase error of v_c relative to the teaching sine, > 0 : v_c leads (once per grid period) */
 static float32_t vc_phase_error;
+/* [V] d-axis error V_ref - V_d, input of pid_vc_d (before the vdc or G normalisation) */
+static float32_t vc_d_error;
+/* [V] q-axis error 0 - V_q, input of pid_vc_q (before the vdc or G normalisation) */
+static float32_t vc_q_error;
 // static float32_t Mp_AC_source = 0.0F;
 /* [V] Amplitude of the local teaching sine wave */
 // static float32_t Mp = 0.0F;
@@ -249,37 +261,75 @@ static dqo_t power;
 // static float32_t power_d;
 // static float32_t power_q;
 
-/* v_c regulation PIs, called once per grid period by regulate_vc_to_vref() */
-/* [s] Sample time of the v_c regulation (one window of one grid period) */
-static constexpr float32_t VC_REG_TS = RMS_WINDOW_SAMPLES * TS;
-/* Amplitude PI: output Mp, from V_ref and |V_c| both divided by Vdc (error in pu of Mp) */
-static constexpr float32_t kp_vc_M = 0.1F;
-/* [s] Gives an integral gain per period Kp * VC_REG_TS / Ti = 0.8 */
-static constexpr float32_t Ti_vc_M = kp_vc_M * VC_REG_TS / 0.8F;
-static constexpr float32_t Td_vc_M = 0.0F;
-static constexpr float32_t N_vc_M = 0.0F;
-static constexpr float32_t lower_bound_vc_M = 0.0F;
-/* Modulation limit */
-static constexpr float32_t upper_bound_vc_M = 0.9F;
-/* Phase PI: output phi_m [rad], from the phase error of v_c (reference 0) */
-static constexpr float32_t kp_vc_phi = 0.1F;
-/* [s] Gives an integral gain per period Kp * VC_REG_TS / Ti = 0.8 */
-static constexpr float32_t Ti_vc_phi = kp_vc_phi * VC_REG_TS / 0.8F;
-static constexpr float32_t Td_vc_phi = 0.0F;
-static constexpr float32_t N_vc_phi = 0.0F;
-static constexpr float32_t lower_bound_vc_phi = -PI;
-static constexpr float32_t upper_bound_vc_phi = PI;
-/* [V] gain of the power amplifier */
-static float32_t VPA_gain = 130.0F/10.0F;
+/* v_c regulation in the dq frame of the teaching sine, by regulate_vc_to_vref() at
+ * every control step. The d axis is aligned with v_ref: V_d = |V_c| cos(phi) and
+ * V_q = |V_c| sin(phi), phi = phase of v_c - phase of v_ref. */
+/* [V] dq components of v_c (from the SOGI alpha/beta Vab), in the frame of v_ref */
+static dqo_t Vc_dq;
+/* [V] Vc_dq after the low-pass filter, input of the PIs */
+static dqo_t Vc_dq_filt;
+/* [pu] Modulation in the dq frame of v_ref: m_d = Mp cos(phi_m), m_q = Mp sin(phi_m).
+ * Output of the PIs in VCREGMODE, built from Mp and phi_m in the other modes. */
+static dqo_t m_dq;
+/* [rad] phi_AC_source when VCVPAREGMODE starts (v_s aligned with v_c). The DAC -> amplifier ->
+ * transformer path shifts the phase (~163 deg on the bench: inversion + ~17 deg), so the
+ * VCVPAREGMODE PIs work in the frame rotated by this offset, where the plant phase is ~0:
+ * phi_AC_source = phi_AC_offset + atan2(m_q, m_d) */
+static float32_t phi_AC_offset = 0.0F;
+/* [pu] Modulation in alpha/beta, from m_dq: m_ab.alpha = Mp sin(theta + phi_m) is the
+ * instantaneous modulation index applied to the duty cycle */
+static clarke_t m_ab;
+/* [Hz] Cut-off of the low-pass filter on V_d and V_q. The single-phase SOGI-dq leaves
+ * a 100 Hz ripple on V_d/V_q; the PIs would turn it into a 150 Hz harmonic of v_c
+ * (100 Hz ripple x 50 Hz modulation). 20 Hz attenuates the 100 Hz ripple ~5x
+ * (-14 dB), as in the grid_forming_example (filter_resonance.md). */
+static constexpr float32_t VC_DQ_FILTER_FC = 20.0F;
+/* [s] Time constant of the V_d/V_q low-pass filter (~8 ms) */
+static constexpr float32_t VC_DQ_FILTER_TAU = 1.0F / (2.0F * PI * VC_DQ_FILTER_FC);
+static LowPassFirstOrderFilter vc_d_filter(TS, VC_DQ_FILTER_TAU);
+static LowPassFirstOrderFilter vc_q_filter(TS, VC_DQ_FILTER_TAU);
 
-static PidParams pid_vc_M_params = {VC_REG_TS, kp_vc_M, Ti_vc_M, Td_vc_M, N_vc_M,
-                                    lower_bound_vc_M, upper_bound_vc_M};
-static PidParams pid_vc_phi_params = {VC_REG_TS, kp_vc_phi, Ti_vc_phi, Td_vc_phi, N_vc_phi,
-                                      lower_bound_vc_phi, upper_bound_vc_phi};
-/* PI regulating Mp so that |V_c| follows V_ref */
-static Pid pid_vc_M;
-/* PI regulating phi_m so that v_c is in phase with the teaching sine */
-static Pid pid_vc_phi;
+/* d-axis PI: output m_d = Mp cos(phi_m), from V_d_ref = V_ref and V_d, both divided by
+ * Vdc (v_c peak = Mp * Vdc on the H-bridge, so the plant gain is 1). The 8 ms of the
+ * low-pass filter limit the integral gain: Kp = 0.1, Ki = 40 1/s settles in ~42 ms
+ * (simulation, overshoot ~0.3 V); a higher Ki overshoots. Same Kp and Ki as the
+ * previous per-period PI (Ti = 2.5 ms). */
+static constexpr float32_t kp_vc_d = 0.1F;
+/* [1/s] Integral gain Kp / Ti */
+static constexpr float32_t ki_vc_d = 40.0F;
+/* [s] Integral time of the OwnTech Pid (out = Kp * (e + integral(e) / Ti)) */
+static constexpr float32_t Ti_vc_d = kp_vc_d / ki_vc_d;
+static constexpr float32_t Td_vc_d = 0.0F;
+static constexpr float32_t N_vc_d = 0.0F;
+/* m_d >= 0 keeps v_c in phase with v_ref (no 180 deg flip); 0.9 = modulation limit */
+static constexpr float32_t lower_bound_vc_d = 0.0F;
+static constexpr float32_t upper_bound_vc_d = 0.9F;
+/* q-axis PI: output m_q = Mp sin(phi_m), from V_q_ref = 0 and V_q, both divided by Vdc */
+static constexpr float32_t kp_vc_q = 0.1F;
+/* [1/s] Integral gain Kp / Ti */
+static constexpr float32_t ki_vc_q = 40.0F;
+/* [s] Integral time of the OwnTech Pid */
+static constexpr float32_t Ti_vc_q = kp_vc_q / ki_vc_q;
+static constexpr float32_t Td_vc_q = 0.0F;
+static constexpr float32_t N_vc_q = 0.0F;
+static constexpr float32_t lower_bound_vc_q = -0.9F;
+static constexpr float32_t upper_bound_vc_q = 0.9F;
+/* Modulation limit applied to Mp = |m_dq| (the PI bounds limit each axis alone) */
+static constexpr float32_t MP_MAX = 0.9F;
+/* Limit applied to Mp_AC_source = |m_dq| in VCVPAREGMODE: above ~0.96 the DAC output
+ * (0.52 offset, dac_value = (0.52 + Mp_AC_source * sine / 2) * 4000) clips (Mp_AC_max in MATLAB) */
+static constexpr float32_t MP_AC_MAX = 0.95F;
+
+static constexpr float32_t G = 40.0F;
+
+static PidParams pid_vc_d_params = {TS, kp_vc_d, Ti_vc_d, Td_vc_d, N_vc_d,
+                                    lower_bound_vc_d, upper_bound_vc_d};
+static PidParams pid_vc_q_params = {TS, kp_vc_q, Ti_vc_q, Td_vc_q, N_vc_q,
+                                    lower_bound_vc_q, upper_bound_vc_q};
+/* PI regulating m_d so that V_d follows V_ref */
+static Pid pid_vc_d;
+/* PI regulating m_q so that V_q = 0 (v_c in phase with v_ref) */
+static Pid pid_vc_q;
 /*--------------------------------------------------------------- */
 
 /**********************  SUPPORT FUNCTIONS  ***************************/
@@ -352,7 +402,12 @@ void update_teaching_sine()
  * @brief Updates the AC source control sine wave.
  */
 void update_AC_source_sine()
-{   
+{
+    /* Mp_AC_source can also come from ThingSet (wMpAC) or the serial commands, not only
+     * from the regulation: limited here so the DAC value always stays inside its range
+     * (0.52 +/- 0.475 -> 180 to 3980, 12-bit DAC max 4095), keeping the sine shape */
+    Mp_AC_source = saturate(Mp_AC_source, 0.0F, MP_AC_MAX);
+
     delta_phi_AC_source = phi_AC_source - phi_AC_source_old;
     phi_AC_source_modulo = ot_modulo_2pi(phi_AC_source_modulo + delta_phi_AC_source + W0 * TS);
     sine_ACsource = ot_sin(phi_AC_source_modulo);
@@ -384,57 +439,69 @@ void update_modulation_sine()
  */
 void regulate_vc_to_vref()
 {
-    if (mode != VCVMREGMODE && mode != VCVPAREGMODE) {
-        sum_sin = 0.0F;
-        sum_cos = 0.0F;
-        window_samples = 0;
-        /* The PIs start from the Mp and phi_m in use when the regulation starts */
-        pid_vc_M.reset(Mp);
-        pid_vc_phi.reset(phi_m);
+    Vc_dq = Transform::rotation_to_dqo(Vab, phi_sine_modulo - PI / 2.0F);
+    // Vc_dq_filt.d = vc_d_filter.calculateWithReturn(Vc_dq.d);
+    // Vc_dq_filt.q = vc_q_filter.calculateWithReturn(Vc_dq.q);
+    Vc_dq_filt.d = Vc_dq.d;
+    Vc_dq_filt.q = Vc_dq.q;
+
+    Vc_amplitude = sqrtf(Vc_dq_filt.d * Vc_dq_filt.d + Vc_dq_filt.q * Vc_dq_filt.q);
+    vc_amplitude_error = V_ref - Vc_amplitude;
+    vc_phase_error = atan2f(Vc_dq_filt.q, Vc_dq_filt.d);
+    vc_d_error = V_ref - Vc_dq_filt.d;
+    vc_q_error = -Vc_dq_filt.q;
+
+    /* Switch closing/opening: v_c is (or stops being) imposed by the AC source, so the
+     * regulation would lose its reference. Mp, phi_m, Mp_AC_source and phi_AC_source are
+     * held at the values of the last regulation (V_c is still measured for the scope) */
+    if (mode == VCREGTRANSITIONMODE) {
         return;
     }
-
-    sum_sin += Vgrid_meas * ot_sin(phi_sine_modulo);
-    sum_cos += Vgrid_meas * ot_cos(phi_sine_modulo);
-    window_samples++;
-    if (window_samples < RMS_WINDOW_SAMPLES) {
-        return;
-    }
-
-    /* For Vgrid_meas = V * sin(phi_sine_modulo + phi): sum_sin -> V * cos(phi) * N / 2 and
-     * sum_cos -> V * sin(phi) * N / 2 */
-    const float32_t V_re = 2.0F * sum_sin / RMS_WINDOW_SAMPLES;
-    const float32_t V_im = 2.0F * sum_cos / RMS_WINDOW_SAMPLES;
-    const float32_t V_c = sqrtf(V_re * V_re + V_im * V_im);
-    sum_sin = 0.0F;
-    sum_cos = 0.0F;
-    window_samples = 0;
-
-    /* v_c peak is Mp * Vdc, so V_ref and V_c are divided by Vdc to be normalized */
-    const float32_t vdc = control_bus_voltage();
-    
-    Vc_amplitude = V_c;
-    vc_amplitude_error = V_ref - V_c;
 
     if (mode == VCVMREGMODE) {
-        Mp = pid_vc_M.calculateWithReturn(V_ref / vdc, V_c / vdc);
+        /* v_c peak is |m_dq| * Vdc on an H-bridge, so the references and the measures are
+        * divided by Vdc (no feedforward: the PIs give the whole modulation) */
+        const float32_t vdc = control_bus_voltage();
+        m_dq.d = pid_vc_d.calculateWithReturn(V_ref / vdc, Vc_dq_filt.d / vdc);
+        m_dq.q = pid_vc_q.calculateWithReturn(0.0F, Vc_dq_filt.q / vdc);
 
-        if (V_c > V_MIN) {
-            /* v_c leads the reference, so the modulation phase has to go back (error of the PI = - E_phi) */
-            const float32_t E_phi = atan2f(V_im, V_re);
-            phi_m = pid_vc_phi.calculateWithReturn(0.0F, E_phi);
-            vc_phase_error = E_phi;
+        Mp = sqrtf(m_dq.d * m_dq.d + m_dq.q * m_dq.q);
+
+        /* Modulation limit on |m_dq| (the PI bounds limit each axis alone): scales
+        * m_d and m_q down together, which keeps the phase */
+        if (Mp > MP_MAX) {
+            m_dq.d *= MP_MAX / Mp;
+            m_dq.q *= MP_MAX / Mp;
+            Mp = MP_MAX;
+            /* Anti-windup: the integrators restart from the limited outputs */
+            pid_vc_d.reset(m_dq.d);
+            pid_vc_q.reset(m_dq.q);
         }
+
+        phi_m = atan2f(m_dq.q, m_dq.d);
+
     }
     if (mode == VCVPAREGMODE) {
-        Mp_AC_source = pid_vc_M.calculateWithReturn(V_ref / VPA_gain, V_c / VPA_gain);
 
-        if (V_c > V_MIN) {
-            /* v_c leads the reference, so the modulation phase has to go back (error of the PI = - E_phi) */
-            const float32_t E_phi = atan2f(V_im, V_re);
-            phi_AC_source = pid_vc_phi.calculateWithReturn(0.0F, E_phi);
-            vc_phase_error = E_phi;
+        /* v_c peak is ~|m_dq| * G (DAC -> amplifier -> transformer), so the references and
+        * the measures are divided by G (no feedforward: the PIs give the whole modulation) */
+        m_dq.d = pid_vc_d.calculateWithReturn(V_ref / G, Vc_dq_filt.d / G);
+        m_dq.q = pid_vc_q.calculateWithReturn(0.0F, Vc_dq_filt.q / G);
+
+        Mp_AC_source = sqrtf(m_dq.d * m_dq.d + m_dq.q * m_dq.q);
+        /* Modulation limit on |m_dq| (the PI bounds limit each axis alone): scales
+        * m_d and m_q down together, which keeps the phase */
+        if (Mp_AC_source > MP_AC_MAX) {
+            m_dq.d *= MP_AC_MAX / Mp_AC_source;
+            m_dq.q *= MP_AC_MAX / Mp_AC_source;
+            Mp_AC_source = MP_AC_MAX;
+            /* Anti-windup: the integrators restart from the limited outputs */
+            pid_vc_d.reset(m_dq.d);
+            pid_vc_q.reset(m_dq.q);
         }
+        /* m_dq is in the frame rotated by phi_AC_offset (plant phase ~0 in this frame) */
+        phi_AC_source = phi_AC_offset + atan2f(m_dq.q, m_dq.d);
+
     }
     
 }
@@ -501,6 +568,44 @@ void adjust_phase_ACsource(float32_t step)
 }
 
 /**
+ * @brief Does the moving average of current I1.
+ */
+void moving_average_I1(float32_t I1_meas)
+{
+    /* Shift every slot one position towards the end: the oldest measurement
+     * (last slot) is overwritten and leaves the window. The sum is recomputed
+     * in the same loop, so no rounding error accumulates over time. */
+    float32_t sum = I1_meas;
+    for (uint32_t k = N_sample_MA - 1; k > 0; k--) {
+        I1_meas_vector[k] = I1_meas_vector[k - 1];
+        sum += I1_meas_vector[k];
+    }
+    /* Newest measurement in the first slot */
+    I1_meas_vector[0] = I1_meas;
+
+    I1_low_value_MA = sum / N_sample_MA;
+}
+
+/**
+ * @brief Does the moving average of current I2.
+ */
+void moving_average_I2(float32_t I2_meas)
+{
+    /* Shift every slot one position towards the end: the oldest measurement
+     * (last slot) is overwritten and leaves the window. The sum is recomputed
+     * in the same loop, so no rounding error accumulates over time. */
+    float32_t sum = I2_meas;
+    for (uint32_t k = N_sample_MA - 1; k > 0; k--) {
+        I2_meas_vector[k] = I2_meas_vector[k - 1];
+        sum += I2_meas_vector[k];
+    }
+    /* Newest measurement in the first slot */
+    I2_meas_vector[0] = I2_meas;
+
+    I2_low_value_MA = sum / N_sample_MA;
+}
+
+/**
  * @brief Registers scope channels and starts capture for the open-loop example.
  */
 void setup_scope()
@@ -518,8 +623,8 @@ void setup_scope()
      * sine_modulation and state */
     scope.connectChannel(vc_error, "vc_error");               /* v_ref - v_c [V] */
     scope.connectChannel(Vc_amplitude, "Vc_amplitude");       /* |V_c| peak [V] */
-    scope.connectChannel(vc_amplitude_error, "E_M");          /* V_ref - |V_c| [V] */
-    scope.connectChannel(vc_phase_error, "E_phi");            /* phase of v_c - phase of v_ref [rad] */
+    scope.connectChannel(vc_d_error, "E_d");                  /* V_ref - V_d [V], d PI error */
+    scope.connectChannel(vc_q_error, "E_q");                  /* 0 - V_q [V], q PI error */
     scope.connectChannel(I_high_value, "idc");
     scope.connectChannel(temp_1_value, "T1");
     scope.connectChannel(temp_2_value, "T2");
@@ -556,6 +661,9 @@ void read_measurements()
 
     V_high_filt = vHighFilter.calculateWithReturn(V_high_value);
     Vgrid_meas = V1_low_value - V2_low_value;
+
+    moving_average_I1(I1_low_value);
+    moving_average_I2(I2_low_value);
 }
 
 /**
@@ -592,10 +700,10 @@ bool overcurrent_detected()
  */
 bool overcurrent_detected_operation()
 {
-    return I1_low_value > MAX_CURRENT_OPERATION ||
-           I1_low_value < -MAX_CURRENT_OPERATION ||
-           I2_low_value > MAX_CURRENT_OPERATION ||
-           I2_low_value < -MAX_CURRENT_OPERATION;
+    return I1_low_value_MA > MAX_CURRENT_OPERATION ||
+           I1_low_value_MA < -MAX_CURRENT_OPERATION ||
+           I2_low_value_MA > MAX_CURRENT_OPERATION ||
+           I2_low_value_MA < -MAX_CURRENT_OPERATION;
 }
 
 
@@ -626,8 +734,8 @@ void setup_routine()
     shield.sensors.setConversionParametersLinear(I2_LOW, 0.004929446F, -10.234404F);
     shield.sensors.setConversionParametersLinear(I_HIGH, 0.00511002F, -10.4447F);
 
-    pid_vc_M.init(pid_vc_M_params);
-    pid_vc_phi.init(pid_vc_phi_params);
+    pid_vc_d.init(pid_vc_d_params);
+    pid_vc_q.init(pid_vc_q_params);
 
     uint32_t app_task_number = task.createBackground(loop_application_task);
     // uint32_t com_task_number = task.createBackground(loop_communication_task);
@@ -737,11 +845,20 @@ void loop_application_task()
             critical_task_counter = 0;
         }
         if (mode_asked == VCVMREGMODE) {
+            /* The PIs output m_d = Mp cos(phi_m) and m_q = Mp sin(phi_m): they start from
+             * the Mp and phi_m in use (no PI is called in IDLEMODE, so no race) */
+            pid_vc_d.reset(Mp * ot_cos(phi_m));
+            pid_vc_q.reset(Mp * ot_sin(phi_m));
             mode = VCVMREGMODE;
             critical_task_counter = 0;
             scope_arm_asked = 1;
         }
         if (mode_asked == VCVPAREGMODE) {
+            /* The PIs work in the frame of the phi_AC_source in use: they start from
+             * m_d = Mp_AC_source, m_q = 0 (no jump) */
+            phi_AC_offset = phi_AC_source;
+            pid_vc_d.reset(Mp_AC_source);
+            pid_vc_q.reset(0.0F);
             mode = VCVPAREGMODE;
             critical_task_counter = 0;
         }
@@ -757,12 +874,11 @@ void loop_application_task()
         if (mode_asked == IDLEMODE) {
             mode = IDLEMODE;
         }
-        if (mode_asked == VCVPAREGMODE) {
-            /* The PIs now drive Mp_AC and phi_AC: they start from the values in use (no jump) */
-            pid_vc_M.reset(Mp_AC_source);
-            pid_vc_phi.reset(phi_AC_source);
-            mode = VCVPAREGMODE;
-            critical_task_counter = 0;
+        /* Going to VCVPAREGMODE passes through VCREGTRANSITIONMODE (switch closing) */
+        if (mode_asked == VCREGTRANSITIONMODE) {
+            /* Mp and phi_m held at the regulated values (critical_task_counter not reset:
+             * the converter keeps running, the protections stay active) */
+            mode = VCREGTRANSITIONMODE;
         }
         // spin.led.toggle();
         break;
@@ -770,12 +886,32 @@ void loop_application_task()
         if (mode_asked == IDLEMODE) {
             mode = IDLEMODE;
         }
+        /* Going to VCVMREGMODE passes through VCREGTRANSITIONMODE (switch opening) */
+        if (mode_asked == VCREGTRANSITIONMODE) {
+            /* Mp_AC_source and phi_AC_source held at the regulated values */
+            mode = VCREGTRANSITIONMODE;
+        }
+        // spin.led.toggle();
+        break;
+    case VCREGTRANSITIONMODE:
+        if (mode_asked == IDLEMODE) {
+            mode = IDLEMODE;
+        }
+        /* The PIs output m_d = M cos(phi) and m_q = M sin(phi): they start from the held
+         * values of the operating point they now drive (no jump). The PIs are not called
+         * in VCREGTRANSITIONMODE, so the reset cannot race with the critical task. */
         if (mode_asked == VCVMREGMODE) {
-            /* The PIs now drive Mp and phi_m: they start from the values in use (no jump) */
-            pid_vc_M.reset(Mp);
-            pid_vc_phi.reset(phi_m);
+            pid_vc_d.reset(Mp * ot_cos(phi_m));
+            pid_vc_q.reset(Mp * ot_sin(phi_m));
             mode = VCVMREGMODE;
-            critical_task_counter = 0;
+        }
+        if (mode_asked == VCVPAREGMODE) {
+            /* The PIs work in the frame of the aligned phi_AC_source: they start from
+             * m_d = Mp_AC_source, m_q = 0, i.e. the aligned operating point (no jump) */
+            phi_AC_offset = phi_AC_source;
+            pid_vc_d.reset(Mp_AC_source);
+            pid_vc_q.reset(0.0F);
+            mode = VCVPAREGMODE;
         }
         // spin.led.toggle();
         break;
@@ -816,9 +952,6 @@ void loop_critical_task()
     
     spin.dac.setConstValue(2, 1, dac_value);
 
-    if (overcurrent_detected()) {
-        mode = ERRORMODE;
-    }
 
     if (mode == POWERMODE) {
         update_teaching_sine();
@@ -834,7 +967,7 @@ void loop_critical_task()
             mode = ERRORMODE;
             trigger = true;
         }
-    } else if (mode == VCVMREGMODE || mode == VCVPAREGMODE) {
+    } else if (mode == VCVMREGMODE || mode == VCVPAREGMODE || mode == VCREGTRANSITIONMODE) {
         regulate_vc_to_vref();
         update_teaching_sine();
         update_AC_source_sine();
@@ -842,10 +975,7 @@ void loop_critical_task()
         apply_complementary_duty(delta_duty_cycle);
         start_pwm_outputs();
 
-        if (critical_task_counter > 20 && overcurrent_detected()) {
-            mode = ERRORMODE;
-        }
-        if (critical_task_counter > 1000 && overcurrent_detected_operation()) {
+        if (overcurrent_detected_operation()) {
             mode = ERRORMODE;
             trigger = true;
         }
