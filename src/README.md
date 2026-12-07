@@ -188,6 +188,7 @@ connected to an AC source and measure its operating points in the PQ plane:
 |---|---|
 | `main_supervisor_script_PQdiagram_HAAS_20261016.m` | **PQ circle** - several PQ points around the aligned point (P, Q) ≈ (0, 0) |
 | `main_supervisor_script_PQdiagram_temptest_HAAS_20261016.m` | **Temperature test** - one PQ point held long enough to reach thermal steady state |
+| `main_supervisor_script_deadtimetest_HAAS_20261207.m` | **Dead-time test** - the PQ search lines repeated for several dead times, set over ThingSet (see `DEADTIME_TEST.md`) |
 
 The helper functions are in `functions/` (`fcn_*.m`).
 
@@ -323,6 +324,16 @@ placements (board Temp1 and Temp2):
 
 `wBlinkPeriod_s` is set to 0.1 s during the readings so that the board
 refreshes Temp1/Temp2 faster than the readings are taken.
+
+### Dead-time test
+
+Checks whether the 3rd harmonic of `i_c_pos` comes from the dead time. The
+firmware takes the dead time over ThingSet (`Config/wDeadTime_ns`,
+`Config/wDtComp`), applied only below 1 A, so the script changes it at the
+start point of the PQ search without reflashing. Note: the UCC21222 gate
+driver adds its own 200 ns dead time (R207 = 20 kOhm), so HRTIM values below
+~240 ns do not change the bridge. Protocol, predictions and analysis
+(`fcn_analyse_deadtime_test`): `DEADTIME_TEST.md`.
 
 ## Output files
 

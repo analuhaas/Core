@@ -92,6 +92,8 @@ bool overcurrent_detected();
 void calculate_power();
 
 void regulate_vc_to_vref();
+/* Applies the dead time asked over ThingSet, only at low current */
+void update_dead_time();
 
 /*--------------USER VARIABLES DECLARATIONS------------------- */
 
@@ -123,6 +125,19 @@ static constexpr uint32_t SCOPE_BUFFER_SIZE = 1024;
 static constexpr uint32_t SCOPE_DECIMATION = 1;
 /* Number of channels recorded in the scope for diagnostics */
 static constexpr uint8_t SCOPE_CHANNEL_COUNT = 15;
+/* [Hz] PWM switching frequency */
+static constexpr uint32_t F_SWITCHING = 200000;
+/* [ns] Range of Config/wDeadTime_ns. Above ~375 ns the HRTIM clamps the dead time without
+ * warning (its prescaler is fixed at init), so 350 ns is the maximum. */
+static constexpr uint16_t DEAD_TIME_MIN_NS = 20;
+static constexpr uint16_t DEAD_TIME_MAX_NS = 350;
+/* [ns] Dead time added by the UCC21222 gate driver (R207 = 20 kOhm, 160 to 240 ns): the
+ * bridge sees max(HRTIM dead time, DRIVER_DEAD_TIME_NS) */
+static constexpr uint16_t DRIVER_DEAD_TIME_NS = 200;
+/* [A] A new dead time is applied only while the peak |I1| over one grid period is below this */
+static constexpr float32_t DEAD_TIME_SWITCH_CURRENT = 1.0F;
+/* [A] |I1| at which the dead-time compensation reaches its full value */
+static constexpr float32_t DT_COMP_CURRENT_BAND = 0.5F;
 
 /* State of the PWM outputs */
 static bool pwm_enable = false;
@@ -238,6 +253,10 @@ static uint32_t critical_task_counter;
 static LowPassFirstOrderFilter vHighFilter(TS, 0.1F);
 /* ScopeMimicry instance for recording control variables and diagnostics */
 static ScopeMimicry scope(SCOPE_BUFFER_SIZE, SCOPE_CHANNEL_COUNT);
+
+/* [A] Running peak of |I1| in the current grid period window, and its sample count */
+static float32_t I1_peak_running;
+static uint32_t I1_peak_samples;
 
 /* Synchronization variables */
 static uint32_t dac_value;
@@ -511,6 +530,15 @@ void regulate_vc_to_vref()
  */
 void apply_complementary_duty(float32_t duty)
 {
+    /* Dead-time compensation (Config/wDtComp, off by default): adds back the voltage lost
+     * in the dead time. Each leg loses Vdc * t_dead * f_sw against the sign of the current,
+     * and leg 2 uses 1 - duty, so the correction on duty is t_dead * f_sw. The sign that
+     * works depends on the sign of I1: the test tries +1 and -1. */
+    if (dt_comp != 0) {
+        const uint16_t t_dead_ns = (dead_time_ns > DRIVER_DEAD_TIME_NS) ? dead_time_ns : DRIVER_DEAD_TIME_NS;
+        const float32_t s = saturate(I1_low_value / DT_COMP_CURRENT_BAND, -1.0F, 1.0F);
+        duty += static_cast<float32_t>(dt_comp) * s * (t_dead_ns * 1.0e-9F) * F_SWITCHING;
+    }
     duty_cycle_1 = saturate(duty, DUTY_MIN, DUTY_MAX);
     duty_cycle_2 = saturate(1.0F - duty, DUTY_MIN, DUTY_MAX);
     shield.power.setDutyCycle(LEG1, duty_cycle_1);
@@ -707,6 +735,36 @@ bool overcurrent_detected_operation()
 }
 
 
+/**
+ * @brief Applies the dead time asked over ThingSet (Config/wDeadTime_ns), only at low current.
+ *
+ * The peak |I1| is measured over one grid period. A new dead time is applied only while
+ * this peak is below DEAD_TIME_SWITCH_CURRENT (at the start point of the PQ search, or with
+ * the PWM stopped); until then Measurements/rDeadTime_ns keeps the old value.
+ */
+void update_dead_time()
+{
+    const float32_t i_abs = (I1_low_value < 0.0F) ? -I1_low_value : I1_low_value;
+    if (i_abs > I1_peak_running) {
+        I1_peak_running = i_abs;
+    }
+    if (++I1_peak_samples >= RMS_WINDOW_SAMPLES) {
+        I1_peak = I1_peak_running;
+        I1_peak_running = 0.0F;
+        I1_peak_samples = 0;
+    }
+
+    if (dead_time_asked_ns != dead_time_ns && I1_peak < DEAD_TIME_SWITCH_CURRENT) {
+        uint16_t dt = dead_time_asked_ns;
+        if (dt < DEAD_TIME_MIN_NS) dt = DEAD_TIME_MIN_NS;
+        if (dt > DEAD_TIME_MAX_NS) dt = DEAD_TIME_MAX_NS;
+        shield.power.setDeadTime(LEG1, dt, dt);
+        shield.power.setDeadTime(LEG2, dt, dt);
+        dead_time_ns = dt;
+        dead_time_asked_ns = dt; /* shows the clamped value */
+    }
+}
+
 /*----------------------- END OF SUPPORT FUNCTIONS ------------------------- */
 
 /*----------------------- MAIN APPLICATION CODE ---------------------------- */
@@ -716,9 +774,10 @@ bool overcurrent_detected_operation()
  */
 void setup_routine()
 {
-    spin.pwm.initFixedFrequency(200000);
-    shield.power.setDeadTime(LEG1, 20, 20);
-    shield.power.setDeadTime(LEG2, 20, 20);
+    spin.pwm.initFixedFrequency(F_SWITCHING);
+    /* Boot value of dead_time_ns (user_data_objects.h), changed over ThingSet afterwards */
+    shield.power.setDeadTime(LEG1, dead_time_ns, dead_time_ns);
+    shield.power.setDeadTime(LEG2, dead_time_ns, dead_time_ns);
     shield.sensors.enableDefaultTwistSensors();
     shield.power.disconnectCapacitor(LEG1);
     shield.power.disconnectCapacitor(LEG2);
@@ -986,6 +1045,7 @@ void loop_critical_task()
     }
 
     read_measurements();
+    update_dead_time();
     calculate_power();
     /* sine and the Vgrid_meas just read belong to the same control step */
     vc_error = sine - Vgrid_meas;

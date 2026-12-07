@@ -52,6 +52,8 @@
 #define ID_MEAS_PHIM   0x59
 #define ID_MEAS_MPAC   0x5A
 #define ID_MEAS_PHIAC  0x5B
+#define ID_MEAS_DEADTIME 0x5C
+#define ID_MEAS_I1PEAK 0x5D
 
 /* "Config" group ID (child of root) and its one writable item's ID. */
 #define ID_CONFIG              0x6
@@ -63,6 +65,8 @@
 #define ID_CONFIG_PHIAC 0x65
 #define ID_CONFIG_SCOPE_ARM 0x66
 #define ID_CONFIG_SCOPE_DUMP 0x67
+#define ID_CONFIG_DEADTIME 0x68
+#define ID_CONFIG_DTCOMP 0x69
 
 /* Subset bitmask: marks which items get included when a client asks for
  * a named subset of the tree (e.g. periodic reporting). Only one subset
@@ -118,6 +122,19 @@ static uint8_t scope_state = 0;
 static uint8_t scope_arm_asked = 0;
 static uint8_t scope_dump_asked = 0;
 
+/* Dead time of the HRTIM, both legs, rising = falling [ns], for the dead-time test.
+ * dead_time_asked_ns is written over ThingSet (Config/wDeadTime_ns); main.cpp applies
+ * it only at low current and copies the applied value in dead_time_ns
+ * (Measurements/rDeadTime_ns). 20 ns is the boot value used before this test.
+ * Note: the UCC21222 gate driver of the TWIST adds its own dead time of 200 ns
+ * (R207 = 20 kOhm, 160 to 240 ns), so the bridge sees max(HRTIM dead time, ~200 ns). */
+static uint16_t dead_time_ns = 20;
+static uint16_t dead_time_asked_ns = 20;
+/* Dead-time compensation (Config/wDtComp): 0 = off, +1 or -1 = sign of the correction */
+static int8_t dt_comp = 0;
+/* [A] Peak |I1| over the last grid period (Measurements/rI1Peak_A) */
+static float32_t I1_peak = 0.0F;
+
 /* Register the "Measurements" group as a child of the root (ID_ROOT),
  * with its own ID (ID_MEAS) and display name. THINGSET_NO_CALLBACK means
  * no function runs before/after this group is accessed. */
@@ -170,6 +187,13 @@ THINGSET_ADD_ITEM_FLOAT(ID_MEAS, ID_MEAS_MPAC, "rMpAC_pu", &Mp_AC_source, 4,
 THINGSET_ADD_ITEM_FLOAT(ID_MEAS, ID_MEAS_PHIAC, "rPhiAC_rad", &phi_AC_source, 4,
                         THINGSET_ANY_R, SUBSET_SER);
 
+/* Dead time applied by the HRTIM, in ns (see dead_time_ns above). */
+THINGSET_ADD_ITEM_UINT16(ID_MEAS, ID_MEAS_DEADTIME, "rDeadTime_ns", &dead_time_ns,
+                         THINGSET_ANY_R, SUBSET_SER);
+/* Peak |I1| over the last grid period, in A. A new dead time is applied only below 1 A. */
+THINGSET_ADD_ITEM_FLOAT(ID_MEAS, ID_MEAS_I1PEAK, "rI1Peak_A", &I1_peak, 2,
+                        THINGSET_ANY_R, SUBSET_SER);
+
 /* Register the "Config" group as a child of the root. */
 THINGSET_ADD_GROUP(ID_ROOT, ID_CONFIG, "Config", THINGSET_NO_CALLBACK);
 
@@ -203,3 +227,12 @@ THINGSET_ADD_ITEM_UINT8(ID_CONFIG, ID_CONFIG_SCOPE_ARM, "wScopeArm",
 /* Write 1 to dump the captured ScopeMimicry buffer on the console port. */
 THINGSET_ADD_ITEM_UINT8(ID_CONFIG, ID_CONFIG_SCOPE_DUMP, "wScopeDump",
                         &scope_dump_asked, THINGSET_ANY_RW, SUBSET_SER);
+
+/* Dead time asked for both legs, in ns (20 to 350). Applied by main.cpp only while
+ * the peak |I1| is below 1 A; Measurements/rDeadTime_ns shows when it is applied. */
+THINGSET_ADD_ITEM_UINT16(ID_CONFIG, ID_CONFIG_DEADTIME, "wDeadTime_ns",
+                         &dead_time_asked_ns, THINGSET_ANY_RW, SUBSET_SER);
+
+/* Dead-time compensation: 0 = off, +1 or -1. */
+THINGSET_ADD_ITEM_INT8(ID_CONFIG, ID_CONFIG_DTCOMP, "wDtComp",
+                       &dt_comp, THINGSET_ANY_RW, SUBSET_SER);
