@@ -53,15 +53,24 @@ Tj_lim = 448; %MOSFET temperature limit [K] (board Temp1), shown in the live pan
 %  dt_ns: HRTIM dead time [ns], 20 to 350. The UCC21222 gate driver adds its own 200 ns
 %  (R207 = 20 kOhm, 160 to 240 ns), so the bridge sees max(dt_ns, ~200 ns):
 %  20 and 100 ns must give the same result, the effect starts above ~240 ns.
-%  comp: dead-time compensation, 0 = off, +1 / -1 = the two possible signs.
+%  comp: dead-time compensation gain, 0 = off, +1 / -1 = full correction with either sign.
+%  sweep: [] = normal case. A list of gains (e.g. 0.1:0.1:1.2) = Test C sweep: the line
+%  runs WITHOUT compensation up to compSweepIrms, then the gain is raised in these steps
+%  at that point, one saved point per step (DEADTIME_TEST.md, section 4.1).
+%  Switching the full compensation on at the start point (case Cp of 2026-12-07) makes
+%  the current jump to ~7 A at the first step: do not use comp = +1 with sweep = [].
 % deadTimeCases = struct( ...
 %     'name',  {'DT20', 'DT100', 'DT250', 'DT300', 'DT350', 'DT20b', 'Cp', 'Cm'}, ...
 %     'dt_ns', {20,     100,     250,     300,     350,     20,      20,   20}, ...
-%     'comp',  {0,      0,       0,       0,       0,       0,       +1,   -1});
+%     'comp',  {0,      0,       0,       0,       0,       0,       +1,   -1}, ...
+%     'sweep', {[],     [],      [],      [],      [],      [],      [],   []});
 deadTimeCases = struct( ...
-    'name',  {'Cp', 'Cm'}, ...
-    'dt_ns', {20,   20}, ...
-    'comp',  {+1,   -1});
+    'name',  {'CpSweep'}, ...
+    'dt_ns', {20}, ...
+    'comp',  {0}, ...
+    'sweep', {0.1:0.1:1.2});
+compSweepIrms = 2.5;    % [A rms] rms of i_c_pos at which the line stops and the gain sweep starts (If_lim = 4)
+compSweepIpk  = 8;      % [A] the sweep stops when the peak |I1| of the board (rI1Peak_A) reaches this
 deadTimeBoot_ns = 20;   % dead time set back at the end (boot value of main.cpp)
 
 %  Ramp parameters of the converter operating point (Mp, phi_m)
@@ -581,7 +590,7 @@ dt_error = false; %true when a dead time could not be applied (current not low e
 for c = 1:numel(deadTimeCases)
 
     dtCase = deadTimeCases(c);
-    fprintf('\n=== Dead-time test, case %d/%d: %s (dead time %d ns, compensation %+d)\n', ...
+    fprintf('\n=== Dead-time test, case %d/%d: %s (dead time %d ns, compensation %+.2f)\n', ...
         c, numel(deadTimeCases), dtCase.name, dtCase.dt_ns, dtCase.comp);
 
     % At the start point (Mp0, phi_m0): the current is low, the board applies the dead time
@@ -595,6 +604,7 @@ for c = 1:numel(deadTimeCases)
 for theta = theta_list
 
     dtVars.dt_theta = theta; %angle line, saved with the point
+    sweepNow = false; %true when the line stops at compSweepIrms for the Test C sweep
 
     % Step 2: Calculate Pstep and Qstep, P* and Q* according to Sstep and theta
 
@@ -686,6 +696,11 @@ for theta = theta_list
         else %grey point - we are below the 80% to 100% zone of all constraints, not much detail is needed so big step_M can be used
             point_class(k) = 0;
         end
+        % Test C sweep case: the line stops at compSweepIrms, the gain sweep runs at this point
+        if ~isempty(dtCase.sweep) && ~black_point && Icpos_rms >= compSweepIrms
+            black_point = true;
+            sweepNow = true;
+        end
         
         % Live plot update
         meas.vcRegulated = isequal(boardMode, 5); %board still regulating v_c (5 = VCVPAREGMODE)
@@ -694,7 +709,7 @@ for theta = theta_list
         hist.cls = point_class;
         hist.T1(k) = meas.T1; hist.T2(k) = meas.T2;
         hist.vcRegulated(k) = meas.vcRegulated;
-        panelCfg.label = sprintf('Dead-time test %s (%d ns, comp %+d) | angle line %g deg, point %d (point %d in total)', ...
+        panelCfg.label = sprintf('Dead-time test %s (%d ns, comp %+.2f) | angle line %g deg, point %d (point %d in total)', ...
             dtCase.name, dtCase.dt_ns, dtCase.comp, theta, numPointsLine, k);
         fcn_plot_live_panel(figPanel, meas, hist, panelCfg);
 
@@ -731,6 +746,56 @@ for theta = theta_list
         Qlast = Qmeas(k);
         Mplast = Mp;
         phi_mlast = phi_m;
+    end
+
+    % Test C sweep: (Mp, phi_m) stay at the last point of the line, the compensation gain
+    % goes up in the steps of dtCase.sweep, one saved point per step. It stops at If_lim
+    % (rms of i_c_pos), at compSweepIpk (peak |I1| of the board) or in ERRORMODE.
+    if sweepNow && ~board_error
+        gainApplied = 0;
+        for g = dtCase.sweep
+            ts.write("Config", struct("wDtComp", g));
+            pause(settle_s); %v_c regulation and current settle with the new gain
+            gainApplied = g;
+
+            boardMode = ts.read("Measurements/rMode");
+            if isequal(boardMode, 3)
+                board_error = true;
+                board_error_msg = sprintf('Test C sweep: board in ERRORMODE at gain %.2f, angle line %g deg, Mp = %.4f, phi_m = %+.4f rad - PWM stopped by the board.', ...
+                    g, theta, Mp, phi_m);
+                break;
+            end
+
+            boardMeas = fcn_converter_acquisition(ts, measurements, MEAS);
+            [channelData, numSamples] = fcn_picoscope_acquisition_scopes(ps4000aDeviceObj, numChannels, probeVoltsPerUnit);
+            scopeMimicry = fcn_scope_mimicry_acquisition(ts, con, scopeTs, scopeTimeout_s);
+            fcn_plot_picoscope(channelData, numSamples, timeIntervalNanoSeconds, channelLetters, probeUnit, picoCfg.picoSerialNumbers, picoCfg.secondsPerDivision);
+            Mp_AC = ts.read("Measurements/rMpAC_pu");
+            phi_AC = ts.read("Measurements/rPhiAC_rad");
+
+            dtVarsSweep = dtVars;
+            dtVarsSweep.dt_comp = g; %gain applied for this point
+            [~, ~, ~, ~, ~, ~, IcposSweep_rms] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
+                Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, ...
+                "DTtest_" + dtCase.name, dtVarsSweep);
+            I1peakSweep = ts.read("Measurements/rI1Peak_A");
+            fprintf('Test C sweep: gain %+.2f, i_c_pos %.2f A rms, peak |I1| %.2f A\n', g, IcposSweep_rms, I1peakSweep);
+
+            if IcposSweep_rms >= If_lim || I1peakSweep >= compSweepIpk
+                fprintf('Test C sweep: limit reached at gain %+.2f, sweep stopped.\n', g);
+                break;
+            end
+        end
+
+        % Gain back to 0 in the same steps, before the ramp back to the start point
+        if ~board_error
+            for g = fliplr(dtCase.sweep(abs(dtCase.sweep) < abs(gainApplied)))
+                ts.write("Config", struct("wDtComp", g));
+                pause(0.5);
+            end
+            ts.write("Config", struct("wDtComp", 0));
+            pause(settle_s);
+        end
     end
 
     if board_error %board in ERRORMODE: no ramp back

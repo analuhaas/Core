@@ -5,7 +5,7 @@ function ok = fcn_set_dead_time(ts, dead_time_ns, dt_comp, timeout_s)
 %   ok = fcn_set_dead_time(ts, dead_time_ns, dt_comp, timeout_s)
 %
 %   dead_time_ns  HRTIM dead time of both legs [ns], 20 to 350 (Config/wDeadTime_ns)
-%   dt_comp       dead-time compensation: 0 = off, +1 or -1 (Config/wDtComp)
+%   dt_comp       dead-time compensation gain: 0 = off, +1 or -1 = full correction (Config/wDtComp)
 %   timeout_s     max time to wait for the board to apply the dead time (default 10 s)
 %
 %   The board applies a new dead time only while the peak of I1 over one grid
@@ -36,7 +36,7 @@ while toc(t0) < timeout_s
 end
 
 if ok
-    fprintf('Dead time: %d ns applied (bridge: %d ns with the 200 ns of the gate driver), compensation %+d\n', ...
+    fprintf('Dead time: %d ns applied (bridge: %d ns with the 200 ns of the gate driver), compensation %+.2f\n', ...
         dead_time_ns, max(dead_time_ns, 200), dt_comp);
 else
     I1_peak = ts.read("Measurements/rI1Peak_A");

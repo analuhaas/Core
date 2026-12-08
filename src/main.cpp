@@ -138,6 +138,8 @@ static constexpr uint16_t DRIVER_DEAD_TIME_NS = 200;
 static constexpr float32_t DEAD_TIME_SWITCH_CURRENT = 1.0F;
 /* [A] |I1| at which the dead-time compensation reaches its full value */
 static constexpr float32_t DT_COMP_CURRENT_BAND = 0.5F;
+/* [No unit] Largest |Config/wDtComp| applied (1 = the full correction) */
+static constexpr float32_t DT_COMP_MAX = 1.5F;
 
 /* State of the PWM outputs */
 static bool pwm_enable = false;
@@ -533,11 +535,13 @@ void apply_complementary_duty(float32_t duty)
     /* Dead-time compensation (Config/wDtComp, off by default): adds back the voltage lost
      * in the dead time. Each leg loses Vdc * t_dead * f_sw against the sign of the current,
      * and leg 2 uses 1 - duty, so the correction on duty is t_dead * f_sw. The sign that
-     * works depends on the sign of I1: the test tries +1 and -1. */
-    if (dt_comp != 0) {
+     * works depends on the sign of I1: the test tries +1 and -1. dt_comp is a gain: the
+     * supervisor script raises it in steps at a loaded operating point (Test C sweep). */
+    const float32_t comp_gain = saturate(dt_comp, -DT_COMP_MAX, DT_COMP_MAX);
+    if (comp_gain != 0.0F) {
         const uint16_t t_dead_ns = (dead_time_ns > DRIVER_DEAD_TIME_NS) ? dead_time_ns : DRIVER_DEAD_TIME_NS;
         const float32_t s = saturate(I1_low_value / DT_COMP_CURRENT_BAND, -1.0F, 1.0F);
-        duty += static_cast<float32_t>(dt_comp) * s * (t_dead_ns * 1.0e-9F) * F_SWITCHING;
+        duty += comp_gain * s * (t_dead_ns * 1.0e-9F) * F_SWITCHING;
     }
     duty_cycle_1 = saturate(duty, DUTY_MIN, DUTY_MAX);
     duty_cycle_2 = saturate(1.0F - duty, DUTY_MIN, DUTY_MAX);

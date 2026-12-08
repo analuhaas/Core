@@ -130,8 +130,10 @@ static uint8_t scope_dump_asked = 0;
  * (R207 = 20 kOhm, 160 to 240 ns), so the bridge sees max(HRTIM dead time, ~200 ns). */
 static uint16_t dead_time_ns = 20;
 static uint16_t dead_time_asked_ns = 20;
-/* Dead-time compensation (Config/wDtComp): 0 = off, +1 or -1 = sign of the correction */
-static int8_t dt_comp = 0;
+/* Dead-time compensation gain (Config/wDtComp): 0 = off, +1 or -1 = full correction
+ * with either sign, values in between (e.g. 0.3) = part of the correction. main.cpp
+ * clamps it to +/-DT_COMP_MAX. */
+static float32_t dt_comp = 0.0F;
 /* [A] Peak |I1| over the last grid period (Measurements/rI1Peak_A) */
 static float32_t I1_peak = 0.0F;
 
@@ -233,6 +235,6 @@ THINGSET_ADD_ITEM_UINT8(ID_CONFIG, ID_CONFIG_SCOPE_DUMP, "wScopeDump",
 THINGSET_ADD_ITEM_UINT16(ID_CONFIG, ID_CONFIG_DEADTIME, "wDeadTime_ns",
                          &dead_time_asked_ns, THINGSET_ANY_RW, SUBSET_SER);
 
-/* Dead-time compensation: 0 = off, +1 or -1. */
-THINGSET_ADD_ITEM_INT8(ID_CONFIG, ID_CONFIG_DTCOMP, "wDtComp",
-                       &dt_comp, THINGSET_ANY_RW, SUBSET_SER);
+/* Dead-time compensation gain: 0 = off, +1 or -1 = full correction, in between = part. */
+THINGSET_ADD_ITEM_FLOAT(ID_CONFIG, ID_CONFIG_DTCOMP, "wDtComp",
+                        &dt_comp, 2, THINGSET_ANY_RW, SUBSET_SER);
