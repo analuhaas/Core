@@ -11,4 +11,5 @@ thingset_objects.json
 src/PQ_points/*
 !src/PQ_points/20261203_PQsearch/
 !src/PQ_points/20261207_deadt/
+!src/PQ_points/20261208_deadt/
 src/PQpoint_*.mat

@@ -64,13 +64,18 @@ Tj_lim = 448; %MOSFET temperature limit [K] (board Temp1), shown in the live pan
 %     'dt_ns', {20,     100,     250,     300,     350,     20,      20,   20}, ...
 %     'comp',  {0,      0,       0,       0,       0,       0,       +1,   -1}, ...
 %     'sweep', {[],     [],      [],      [],      [],      [],      [],   []});
+% deadTimeCases = struct( ...
+%     'name',  {'CpSweep_modified'}, ...
+%     'dt_ns', {20}, ...
+%     'comp',  {0}, ...
+%     'sweep', {0.1:0.1:1.2});
 deadTimeCases = struct( ...
-    'name',  {'CpSweep'}, ...
+    'name',  {'DT20_50V'}, ...
     'dt_ns', {20}, ...
     'comp',  {0}, ...
-    'sweep', {0.1:0.1:1.2});
-compSweepIrms = 2.5;    % [A rms] rms of i_c_pos at which the line stops and the gain sweep starts (If_lim = 4)
-compSweepIpk  = 8;      % [A] the sweep stops when the peak |I1| of the board (rI1Peak_A) reaches this
+    'sweep', {[]});
+compSweepIrms = 0;    % [A rms] rms of i_c_pos at which the line stops and the gain sweep starts (If_lim = 4)
+compSweepIpk  = 9;      % [A] the sweep stops when the peak |I1| of the board (rI1Peak_A) reaches this
 deadTimeBoot_ns = 20;   % dead time set back at the end (boot value of main.cpp)
 
 %  Ramp parameters of the converter operating point (Mp, phi_m)
@@ -697,10 +702,10 @@ for theta = theta_list
             point_class(k) = 0;
         end
         % Test C sweep case: the line stops at compSweepIrms, the gain sweep runs at this point
-        if ~isempty(dtCase.sweep) && ~black_point && Icpos_rms >= compSweepIrms
-            black_point = true;
-            sweepNow = true;
-        end
+        % if ~isempty(dtCase.sweep) && ~black_point && Icpos_rms >= compSweepIrms
+        %     black_point = true;
+        %     sweepNow = true;
+        % end
         
         % Live plot update
         meas.vcRegulated = isequal(boardMode, 5); %board still regulating v_c (5 = VCVPAREGMODE)
