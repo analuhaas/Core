@@ -1,5 +1,13 @@
-%% Supervisor script
-%Description to be added
+%% Supervisor script - dead-time test
+% Same sequence as main_supervisor_script_HAAS_20261125.m (start-up, v_c regulation,
+% v_s alignment, switch closing, VCVPAREGMODE, Jacobian, PQ search, switch opening).
+% The whole sequence, from the v_c regulation to the switch opening, is run once per case
+% of deadTimeCases. The dead time and its compensation are set over ThingSet at the start
+% of each case (PWM stopped) and kept until its end, so v_c, v_s, the Jacobian and the PQ
+% search all see the same compensation. The test runs without reflashing.
+% Every PQ search point is saved with dead_time_ns, dt_comp and dt_case.
+% Protocol and analysis: DEADTIME_TEST.md (next to this script).
+% Needs the firmware of the same commit (Config/wDeadTime_ns, Config/wDtComp).
 
 clc,clear all,close all,
 
@@ -27,12 +35,12 @@ alignMaxIter    = 50;
 Ncycles = 5; % [-] Number of cycles for ft calculation
 
 % Exploration PQ parameters
-theta_list = 0:30:9;
-Sstep = 3; % [W]
-step_M_jacobian = 0.06;
-step_phi_jacobian = 0.09;
-step_M_init = step_M_jacobian/3;
-step_phi_init = step_phi_jacobian/3;
+theta_list = 0;  % dead-time test: one inverter line (P > 0) and one rectifier line (P < 0)
+Sstep = 5; % [W]
+step_M_jacobian = 0.01;
+step_phi_jacobian = 0.01;
+step_M_init = step_M_jacobian/2;
+step_phi_init = step_phi_jacobian/2;
 singular_tol = 1e-6;
 step_scale_min = 0;
 step_scale_max = 1.5;
@@ -42,6 +50,24 @@ If_lim = 4; %low-side fuse current limit [A rms] (rms of i_c_pos)
 Il_lim = 13; %low-side inductance current limit [A rms] (rms of i_c_pos)
 Tj_lim = 448; %MOSFET temperature limit [K] (board Temp1), shown in the live panel (constraint not used yet)
 
+%  Dead-time test (DEADTIME_TEST.md). The whole sequence is run once per case.
+%  dt_ns: HRTIM dead time [ns], 20 to 350. The UCC21222 gate driver adds its own 200 ns
+%  (R207 = 20 kOhm, 160 to 240 ns), so the bridge sees max(dt_ns, ~200 ns):
+%  20 and 100 ns must give the same result, the effect starts above ~240 ns.
+%  comp: dead-time compensation gain, 0 = off, +1 / -1 = full correction with either sign.
+%  Cases run from the lowest to the highest gain. The first one (0 = no compensation) is
+%  the reference of fcn_analyse_deadtime_test: keep it.
+%  Caution: in case Cp of 2026-12-07 (gain 1) the current jumped to ~7 A at the first step.
+compGains  = 0.55:0.15:1.3;  % compensation gains, one full sequence per gain
+deadTimeNs = 160;                 % HRTIM dead time of every case [ns]
+
+deadTimeCases = struct( ...
+    'name',  cellstr(compose('Comp%.2f', compGains)), ...
+    'dt_ns', deadTimeNs, ...
+    'comp',  num2cell(compGains));
+
+deadTimeBoot_ns = 20;   % dead time set back at the end (boot value of main.cpp)
+
 %  Ramp parameters of the converter operating point (Mp, phi_m)
 N_ramp = 20;          % Nb of points in ramp
 T_ramp = 1;              % [s] duration of each ramp of (Mp, phi_m) in the PQ search, slower than the v_c regulation
@@ -49,7 +75,7 @@ T_ramp = 1;              % [s] duration of each ramp of (Mp, phi_m) in the PQ se
 % Equipment limits - shown in the startup checks
 converterSoftwareLimitA = 10; %[A peak] MAX_CURRENT and MAX_CURRENT_OPERATION in main.cpp
 dcSupplyLimitA = 9; %[A] DC supply current limit
-acSourceLimitA = 9; %[A] AC source (Philibert) current limit
+acSourceLimitA = 15; %[A] AC source (Philibert) current limit
 maxCurrentClosingA = 0.1; %[A]Maximum current during switch closing procedure
 
 %  ScopeMimicry parameters (board scope), used for connecting to board and plotting the data
@@ -172,6 +198,12 @@ ts.write("Config", struct("wMp", 0.0));
 ts.write("Config", struct("wphi_m", 0.0));
 ts.write("Config", struct("wMpAC", 0.0));
 ts.write("Config", struct("wphi_AC", 0.0));
+
+% Dead-time test: checks that the firmware has the dead-time control (PWM stopped,
+% so the board applies it at once)
+if ~fcn_set_dead_time(ts, deadTimeBoot_ns, 0)
+    error('Dead time: the board does not apply Config/wDeadTime_ns - flash the firmware of this commit.');
+end
 %% Load PicoScope configuration information and device connection
 
 input('Current probes: turn on current probes, press enter to continue... ', 's');
@@ -193,6 +225,22 @@ input(sprintf('Startup DC supply: check if DC supply limit is at %g A, press ent
 input('Startup DC supply: turn on DC supply, press enter to continue... ', 's');
 input(sprintf('Startup AC source: check if Philibert limit is at %g A, press enter to continue... ', acSourceLimitA), 's');
 input('Startup AC source: turn on Philibert (check + validate button), press enter to continue... ', 's');
+
+dt_error = false; %true when a dead time could not be applied
+
+for iCase = 1:numel(deadTimeCases)
+%% Dead-time case: dead time and compensation set for the whole sequence
+
+dtCase = deadTimeCases(iCase);
+fprintf('\n=== Dead-time test, case %d/%d: %s (dead time %d ns, compensation %+.2f)\n', ...
+    iCase, numel(deadTimeCases), dtCase.name, dtCase.dt_ns, dtCase.comp);
+
+% PWM stopped (IDLEMODE): no current, the board applies the dead time
+if ~fcn_set_dead_time(ts, dtCase.dt_ns, dtCase.comp)
+    dt_error = true;
+    break;
+end
+dtVars = struct('dead_time_ns', dtCase.dt_ns, 'dt_comp', dtCase.comp, 'dt_case', dtCase.name);
 
 %% Converter and PicoScope acquisition, process data - BEFORE V_C=V_REF ALIGNMENT CHECKPOINT
 
@@ -287,8 +335,7 @@ for k = 1:alignMaxIter
         k, Mp_AC_cmd, phi_AC_cmd, VcRms, VsRms, rad2deg(Error_phi), abs(Vs - Vc));
 
     % Stop criteria on the absolute errors
-    if VsRms > alignVmin && VcRms > alignVmin && abs(Error_mag) < alignTolV && abs(Error_phi) < alignTolPhi
-        aligned = true;
+    if VsRms > alignVmin && VcRms > alignVmin && abs(Error_mag) < alignTolV
         break;
     end
 
@@ -302,11 +349,54 @@ for k = 1:alignMaxIter
         Mp_AC_cmd = Mp_AC_max;
     end
 
-    % Phase: only corrected once v_s is measurable
-    if VsRms > alignVmin && VcRms > alignVmin % V_s passed the threshold
-        step_phi = alignAlpha * Error_phi;
-        phi_AC_cmd = angle(exp(1j * (phi_AC_cmd - step_phi))); % kept in (-pi, pi]
+end
+
+for k = 1:alignMaxIter
+
+    % Sets the AC source operating point, then waits for v_s to settle
+    ts.write("Config", struct("wMpAC", Mp_AC_cmd));
+    ts.write("Config", struct("wphi_AC", phi_AC_cmd));
+    pause(settle_s);
+
+    % v_c and v_s on PicoScope 1 only (the other scope is not needed here)
+    [channelData, numSamples] = fcn_picoscope_acquisition_scopes(ps4000aDeviceObj, numChannels, probeVoltsPerUnit);
+
+    % Window of time with complete fundamental frequency periods (to avoid
+    % spectral leak
+    time_Picoscope = (0:double(numSamples{1})-1).' * Ts_Picoscope; % double: numSamples is an integer type (no complex integer arithmetic)
+    v_c = channelData{1}{chIdx.Vc};
+    v_c = v_c(:); % Correct to column
+    v_s = channelData{1}{chIdx.Vs};
+    v_s = v_s(:); % Correct to column
+
+    % Ncycles = floor((time_Picoscope(end) - time_Picoscope(1)) * f0);
+    N = round(Ncycles / (f0 * Ts_Picoscope));
+    v_c = v_c(1:N);
+    v_s = v_s(1:N);
+    time_Picoscope = time_Picoscope(1:N);
+
+    % Calculate phasors according to fundamental frequency
+    e  = exp(-1j*2*pi*f0*(time_Picoscope));
+    Vc = 2/N * sum(v_c .* e) / sqrt(2);
+    Vs = 2/N * sum(v_s .* e) / sqrt(2);
+
+    VcRms = abs(Vc);
+    VsRms = abs(Vs);
+    Error_mag = VcRms - VsRms;      % [V rms] > 0 : v_s too small
+    Error_phi = angle(Vs / Vc);     % [rad] phi_Vs - phi_Vc, > 0 : v_s leads
+
+    fprintf('Align %2d | Mp_AC %.4f phi_AC %+.4f rad | Vc %6.3f Vs %6.3f V rms | dphi %+7.3f deg | |Vs-Vc| %.3f V\n', ...
+        k, Mp_AC_cmd, phi_AC_cmd, VcRms, VsRms, rad2deg(Error_phi), abs(Vs - Vc));
+
+    % Stop criteria on the absolute errors
+    if abs(Error_phi) < alignTolPhi
+        aligned = true;
+        break;
     end
+
+    % Phase: only corrected once v_s amplitude is stable
+    step_phi = alignAlpha * Error_phi;
+    phi_AC_cmd = angle(exp(1j * (phi_AC_cmd - step_phi))); % kept in (-pi, pi]
 
 end
 
@@ -415,6 +505,9 @@ if ~isequal(boardMode, 5)
 end
 %% Do the PQ search
 
+% Results of the previous dead-time case (k restarts at 0)
+clear rmsIL TJ Pmeas Qmeas constraints point_class Smeas delta_Smeas
+
 % Initializations of variables
 k = 0;
 Pref = 0;
@@ -508,6 +601,8 @@ end
 
 for theta = theta_list
 
+    dtVars.dt_theta = theta; %angle line, saved with the point
+
     % Step 2: Calculate Pstep and Qstep, P* and Q* according to Sstep and theta
 
     theta_rad = deg2rad(theta);
@@ -565,7 +660,8 @@ for theta = theta_list
 
         % Calculate active, reactive and DC power and save the PQ point
         [Pfft, Qfft, P_board, Q_board, Pdc, eta, Icpos_rms, Tj, meas] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-            Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "PQ search");
+            Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, ...
+            "DTtest_" + dtCase.name, dtVars);
         
         rmsIL(k) = Icpos_rms;
         TJ(k) = Tj;
@@ -597,7 +693,6 @@ for theta = theta_list
         else %grey point - we are below the 80% to 100% zone of all constraints, not much detail is needed so big step_M can be used
             point_class(k) = 0;
         end
-        
         % Live plot update
         meas.vcRegulated = isequal(boardMode, 5); %board still regulating v_c (5 = VCVPAREGMODE)
         hist.P = Pmeas; hist.Q = Qmeas;
@@ -605,7 +700,8 @@ for theta = theta_list
         hist.cls = point_class;
         hist.T1(k) = meas.T1; hist.T2(k) = meas.T2;
         hist.vcRegulated(k) = meas.vcRegulated;
-        panelCfg.label = sprintf('PQ exploration | angle line %g deg, point %d (point %d in total)', theta, numPointsLine, k);
+        panelCfg.label = sprintf('Dead-time test %s (%d ns, comp %+.2f) | angle line %g deg, point %d (point %d in total)', ...
+            dtCase.name, dtCase.dt_ns, dtCase.comp, theta, numPointsLine, k);
         fcn_plot_live_panel(figPanel, meas, hist, panelCfg);
 
         % Step 6: Direction correction in amplitude and theta
@@ -720,6 +816,25 @@ ts.write("Config", struct("wphi_AC", 0.0));
 
 pause(settle_s);
 ts.write("Config", struct("wmode", 0));
+pause(settle_s); %the board is in IDLEMODE (PWM stopped) before the next dead-time case
+
+if board_error %board went to ERRORMODE during this case: no other case
+    break;
+end
+
+end %dead-time cases
+
+%% Dead time and compensation back to the boot values (PWM stopped)
+
+if dt_error
+    warning('Dead-time test stopped at case %s: the dead time was not applied.', dtCase.name);
+end
+
+if ~fcn_set_dead_time(ts, deadTimeBoot_ns, 0)
+    warning('Dead time not set back to %d ns: write Config/wDeadTime_ns = %d by hand.', ...
+        deadTimeBoot_ns, deadTimeBoot_ns);
+end
+
 %% Disconnect devices
 
 for s = 1:numScopes
@@ -738,6 +853,10 @@ input('DC supply: turn off DC supply, press enter to continue... ', 's');
 input('AC source: turn off Philibert (uncheck + validate button), press enter to continue... ', 's');
 input('Current probes: turn off current probes, press enter to continue... ', 's');
 input('Voltage probes: turn off voltage differential probes, press enter to continue... ', 's');
+
+%% Dead-time test analysis (DEADTIME_TEST.md)
+% The points are saved in the current folder: the analysis keeps the DTtest files only
+% R_deadtime = fcn_analyse_deadtime_test(pwd);
 
 %% Export
 addpath('C:\Users\ana\Documents\PhD\Presentations et livrables\Templates_Loic\figure_PP_QUEVAL_20231221\core') % Add figure_PP folder to the path

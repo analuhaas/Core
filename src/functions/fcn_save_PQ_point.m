@@ -1,4 +1,4 @@
-function [Pfft, Qfft, P_board, Q_board, Pdc, eta, Icpos_rms, TJ, meas, fileName] = fcn_save_PQ_point(channelData, chIdx, boardMeas, Mp, phi_m, Mp_AC, phi_AC, Ts, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, stage, extraVars)
+function [Pfft, Qfft, P_board, Q_board, Pdc, eta, Icpos_rms, TJ, meas, fileName] = fcn_save_PQ_point(channelData, chIdx, boardMeas, Mp, phi_m, Mp_AC, phi_AC, Ts, timeIntervalNanoSeconds, f0,f_control, f_switching, scopeMimicry, stage, extraVars)
 %FCN_SAVE_PQ_POINT calculates the active and reactive power and
 %the DC-side power of the measured PQ point and saves it, one file per
 %point named by date and time
@@ -14,6 +14,26 @@ u_dc = channelData{2}{chIdx.Udc}; % [V] DC-side voltage
 i_dc = channelData{2}{chIdx.Idc}; % [A] DC-side current
 i_c_neg = channelData{2}{chIdx.Icneg}; % [A] AC current, negative conductor
 v_s_2 = channelData{2}{chIdx.Vs2}; % [V] AC source voltage (to align both scopes if needed)
+
+%% Cut the data to an integer number of grid cycles (avoids leakage in the FFT)
+% Each scope has its own sampling time. The 0.4 sample tolerance avoids losing a full
+% cycle when the capture is shorter than it by a fraction of a sample (e.g. Ts = 10.02 us).
+Ts_scope2 = double(timeIntervalNanoSeconds{2})*1e-9;
+
+n_cycles1 = floor((length(v_c) + 0.4)*Ts*f0);        % full grid cycles, PicoScope 1
+n_cycles2 = floor((length(u_dc) + 0.4)*Ts_scope2*f0); % full grid cycles, PicoScope 2
+N1 = round(n_cycles1/(f0*Ts));        % samples kept, PicoScope 1
+N2 = round(n_cycles2/(f0*Ts_scope2)); % samples kept, PicoScope 2
+
+i_c_pos = i_c_pos(1:N1);
+v_dac = v_dac(1:N1);
+v_s = v_s(1:N1);
+v_c = v_c(1:N1);
+
+u_dc = u_dc(1:N2);
+i_dc = i_dc(1:N2);
+i_c_neg = i_c_neg(1:N2);
+v_s_2 = v_s_2(1:N2);
 
 % AC power from v_c and i_c_pos (must come from same scope for good calculations).
 % DC power from u_dc and i_dc (must come from same scope for good calculations).
@@ -93,6 +113,53 @@ phi = angle(V1) - angle(I1);
 Pfft = Vrms*Irms*cos(phi);
 Qfft = Vrms*Irms*sin(phi);
 
+%% Calculate harmonics power data with fft method
+% Harmonics 2 to 11 of the grid frequency (one element per order in h)
+
+h = 2:11;
+
+k_h = round(h*f0*N/Fs) + 1;   % harmonics freq indices
+
+Vh = V(k_h);
+Ih = I(k_h);
+
+Vh_rms = abs(Vh)*sqrt(2);
+Ih_rms = abs(Ih)*sqrt(2);
+
+phi_h = angle(Vh) - angle(Ih);
+
+Pfft_h = Vh_rms.*Ih_rms.*cos(phi_h);
+Qfft_h = Vh_rms.*Ih_rms.*sin(phi_h);
+
+% Control frequency (first element) and switching frequency (second element)
+
+f_hf = [f_control; f_switching];
+
+Pfft_hf = NaN(2,1);
+Qfft_hf = NaN(2,1);
+
+for n = 1:2
+    if f_hf(n) < Fs/2 % above Fs/2 the frequency is not measurable (aliasing): stays NaN
+        k_hf = round(f_hf(n)*N/Fs) + 1;   % control / switching freq index
+
+        Vhf = V(k_hf);
+        Ihf = I(k_hf);
+
+        Vhf_rms = abs(Vhf)*sqrt(2);
+        Ihf_rms = abs(Ihf)*sqrt(2);
+
+        phi_hf = angle(Vhf) - angle(Ihf);
+
+        Pfft_hf(n) = Vhf_rms*Ihf_rms*cos(phi_hf);
+        Qfft_hf(n) = Vhf_rms*Ihf_rms*sin(phi_hf);
+    end
+end
+
+Pfft_control = Pfft_hf(1);
+Qfft_control = Qfft_hf(1);
+Pfft_switching = Pfft_hf(2);
+Qfft_switching = Qfft_hf(2);
+
 %% Calculate power data by traditional formula
 rms(v_c);
 rms(i_c_pos);
@@ -127,7 +194,7 @@ t_scope2 = (0:numel(u_dc) - 1).' * double(timeIntervalNanoSeconds{2}) * 1e-9; % 
 
 % File name: date and time, the converter operating point and the stage if given
 % (e.g. PQpoint_20261016_143012_Mp0.5345_phim+0.1500_after_vcreg.mat)
-if nargin < 13
+if nargin < 14
     stage = "";
 end
 fileName = sprintf('PQpoint_%s_Mp%.4f_phim%+.4f', char(datetime('now', 'Format', 'yyyyMMdd_HHmmss')), Mp, phi_m);
@@ -136,18 +203,20 @@ if strlength(stage) > 0
 end
 fileName = [fileName '.mat'];
 save(fileName, ...
-    'Psogi', 'Qsogi', 'Pfft', 'Qfft', 'Pab', 'Qab', 'Peq', 'Qeq', 'Pdc', 'eta', 'Mp_AC', 'phi_AC', 'Mp', 'phi_m', 'stage', ...
+    'Psogi', 'Qsogi', 'Pfft', 'Qfft', 'Pab', 'Qab', 'Peq', 'Qeq', 'Pdc', 'eta', ...
+    'h', 'Pfft_h', 'Qfft_h', 'Pfft_control', 'Qfft_control', 'Pfft_switching', 'Qfft_switching', ...
+    'Mp_AC', 'phi_AC', 'Mp', 'phi_m', 'stage', ...
     'Icpos_rms', 'Icneg_rms', 'Vs_rms', 'Vc_rms', 'Udc_mean', 'Idc_mean', 'T_j_temp1', 'T_j_temp2', ...
     't_scope1', 'i_c_pos', 'v_dac', 'v_s', 'v_c', ...
     't_scope2', 'u_dc', 'i_dc', 'i_c_neg', 'v_s_2');
 
 % Extra variables (e.g. v_c regulation reference and history)
-if nargin >= 14 && ~isempty(extraVars)
+if nargin >= 15 && ~isempty(extraVars)
     save(fileName, '-struct', 'extraVars', '-append');
 end
 
 % ScopeMimicry: one variable per channel (sm_<channel name>) + time vector
-if nargin >= 12 && ~isempty(scopeMimicry)
+if nargin >= 13 && ~isempty(scopeMimicry)
     sm = struct();
     sm.t_sm = scopeMimicry.t; % [s] ScopeMimicry time vector
     smNames = setdiff(fieldnames(scopeMimicry), {'t'}, 'stable');

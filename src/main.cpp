@@ -110,7 +110,7 @@ static constexpr float32_t W0 = 2.0F * PI * F0;
 /* Maximum current for overcurrent protection in amps */
 static constexpr float32_t MAX_CURRENT = 12.0F;
 /* Maximum current for overcurrent protection in amps */
-static constexpr float32_t MAX_CURRENT_OPERATION = 10.0F;
+static constexpr float32_t MAX_CURRENT_OPERATION = 12.0F;
 /* Number of critical task samples in one grid period (TS * RMS_WINDOW_SAMPLES = 1/F0) */
 static constexpr uint32_t RMS_WINDOW_SAMPLES = static_cast<uint32_t>(1.0F / (F0 * TS) + 0.5F);
 /* sqrt(2), used to convert a sinusoid peak value into an RMS value */
@@ -537,12 +537,12 @@ void apply_complementary_duty(float32_t duty)
      * and leg 2 uses 1 - duty, so the correction on duty is t_dead * f_sw. The sign that
      * works depends on the sign of I1: the test tries +1 and -1. dt_comp is a gain: the
      * supervisor script raises it in steps at a loaded operating point (Test C sweep). */
-    const float32_t comp_gain = saturate(dt_comp, -DT_COMP_MAX, DT_COMP_MAX);
-    if (comp_gain != 0.0F) {
-        const uint16_t t_dead_ns = (dead_time_ns > DRIVER_DEAD_TIME_NS) ? dead_time_ns : DRIVER_DEAD_TIME_NS;
-        const float32_t s = saturate(I1_low_value / DT_COMP_CURRENT_BAND, -1.0F, 1.0F);
-        duty += comp_gain * s * (t_dead_ns * 1.0e-9F) * F_SWITCHING;
-    }
+    // const float32_t comp_gain = saturate(dt_comp, -DT_COMP_MAX, DT_COMP_MAX);
+    // if (comp_gain != 0.0F) {
+    //     const uint16_t t_dead_ns = (dead_time_ns > DRIVER_DEAD_TIME_NS) ? dead_time_ns : DRIVER_DEAD_TIME_NS;
+    //     const float32_t s = saturate(I1_low_value / DT_COMP_CURRENT_BAND, -1.0F, 1.0F);
+    //     duty += comp_gain * s * (t_dead_ns * 1.0e-9F) * F_SWITCHING;
+    // }
     duty_cycle_1 = saturate(duty, DUTY_MIN, DUTY_MAX);
     duty_cycle_2 = saturate(1.0F - duty, DUTY_MIN, DUTY_MAX);
     shield.power.setDutyCycle(LEG1, duty_cycle_1);
@@ -1049,7 +1049,7 @@ void loop_critical_task()
     }
 
     read_measurements();
-    update_dead_time();
+    // update_dead_time();
     calculate_power();
     /* sine and the Vgrid_meas just read belong to the same control step */
     vc_error = sine - Vgrid_meas;

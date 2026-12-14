@@ -11,6 +11,7 @@ addpath("functions\")
 % Test configuration parameters
 f0 = 50;
 f_switching = 200e3;
+f_control = 10e3; % [Hz] control frequency (CONTROL_TASK_PERIOD_US = 100 us in main.cpp)
 
 %  V_c=V_ref alignment parameters
 settle_s   = 2;            % wait after writing before capturing
@@ -49,7 +50,7 @@ T_ramp = 1;              % [s] duration of each ramp of (Mp, phi_m) in the PQ se
 % Equipment limits - shown in the startup checks
 converterSoftwareLimitA = 10; %[A peak] MAX_CURRENT and MAX_CURRENT_OPERATION in main.cpp
 dcSupplyLimitA = 9; %[A] DC supply current limit
-acSourceLimitA = 9; %[A] AC source (Philibert) current limit
+acSourceLimitA = 15; %[A] AC source (Philibert) current limit
 maxCurrentClosingA = 0.1; %[A]Maximum current during switch closing procedure
 
 %  ScopeMimicry parameters (board scope), used for connecting to board and plotting the data
@@ -62,9 +63,11 @@ scopeTimeout_s = 30;              % [s] max time to wait for the capture and for
 
 % Time/div emulation. PicoScope's on-screen grid is 10 horizontal
 % divisions, so total capture window = secondsPerDivision * 10.
-picoCfg.secondsPerDivision = 0.020;   % 0.010 = 10 ms/div, 0.005 = 5 ms/div, ...
+picoCfg.secondsPerDivision = 0.010;   % 0.010 = 10 ms/div, 0.005 = 5 ms/div, ...
 picoCfg.numDivisions = 10;
-picoCfg.samplesPerDivision = picoCfg.secondsPerDivision/10e-6;    % maximum resolution within each division (10 us per sample)
+picoCfg.samplesPerDivision = picoCfg.secondsPerDivision/1e-6;    % maximum resolution within each division (1 us per sample)
+% by experience PicoScope will select a sampling time as close as possible
+% to the selected one, but slightly bigger
 
 % Channel settings applied to every enabled channel (edit per-channel
 % below if you need different ranges/coupling per input).
@@ -202,6 +205,8 @@ scopeMimicry = fcn_scope_mimicry_acquisition(ts, con, scopeTs, scopeTimeout_s);
 fcn_plot_picoscope(channelData, numSamples, timeIntervalNanoSeconds, channelLetters, probeUnit, picoCfg.picoSerialNumbers, picoCfg.secondsPerDivision);
 fcn_plot_scope_mimicry(scopeMimicry);
 
+numSamples,
+
 % Operating point read on the board
 Mp = ts.read("Measurements/rMp_pu");
 phi_m = ts.read("Measurements/rPhiM_rad");
@@ -210,7 +215,7 @@ phi_AC = ts.read("Measurements/rPhiAC_rad");
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "before_vcreg");
+    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "before_vcreg");
 
 %% Command converter to vc regulation mode using vm voltage parameters (Mp and phim)
 
@@ -241,7 +246,7 @@ fprintf('Vc regulation: Mp = %.4f, phi_m = %+.4f rad\n', Mp, phi_m);
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vcreg");
+    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "after_vcreg");
 
 %% Command vs(t)=vc(t) (Mp_AC and phi_AC)
 
@@ -377,7 +382,7 @@ fprintf('After v_s alignment: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_vsalign");
+    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "after_vsalign");
 
 %% Command converter to transition mode
 
@@ -443,7 +448,7 @@ fprintf('After switch closed: Mp = %.4f, phi_m = %+.4f rad, Mp_AC = %.4f, phi_AC
 
 % Calculate active, reactive and DC power and save the PQ point
 [P0, Q0] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp0, phi_m0, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "after_switchclosed");
+    Mp0, phi_m0, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "after_switchclosed");
 
 %% Command converter to vc regulation mode using vpa voltage parameters (Mp_AC and phi_AC)
 
@@ -507,7 +512,7 @@ phi_AC = ts.read("Measurements/rPhiAC_rad");
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "JacobianM");
+    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "JacobianM");
 
 P_M_jacobian = [P_M_jacobian Pfft];
 Q_M_jacobian = [Q_M_jacobian Qfft];
@@ -531,7 +536,7 @@ phi_AC = ts.read("Measurements/rPhiAC_rad");
 
 % Calculate active, reactive and DC power and save the PQ point
 [Pfft, Qfft, ~, ~, Pdc] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "Jacobianphim");
+    Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "Jacobianphim");
 
 P_phim_jacobian = [P_phim_jacobian Pfft];
 Q_phim_jacobian = [Q_phim_jacobian Qfft];
@@ -607,7 +612,7 @@ for theta = theta_list
 
         % Calculate active, reactive and DC power and save the PQ point
         [Pfft, Qfft, P_board, Q_board, Pdc, eta, Icpos_rms, Tj, meas] = fcn_save_PQ_point(channelData, chIdx, boardMeas, ...
-            Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_switching, scopeMimicry, "PQ search");
+            Mp, phi_m, Mp_AC, phi_AC, Ts_Picoscope, timeIntervalNanoSeconds, f0, f_control, f_switching, scopeMimicry, "PQ search");
         
         rmsIL(k) = Icpos_rms;
         TJ(k) = Tj;

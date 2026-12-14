@@ -1,0 +1,40 @@
+Vs = 12*sqrt(2);
+Vdc = 40;
+Rf = 40e-3;
+Lf = 66e-6;
+f = 50;
+phim_list_deg = 0:30:360;
+phim_list = phim_list_deg.*(pi/180);
+
+figure(1), box on, hold on
+for Mp = 0:0.2:1
+    [P, Q] = fcn_mphilines(Vs,Vdc,f,Rf,Lf,phim_list,Mp);
+    plot(P./1000,Q./1000,'.','LineWidth',2,'MarkerSize',10);  
+end
+    plot(0,0,'xk','LineWidth',2,'MarkerSize',10)
+axis equal
+xlabel('P [kW]')
+ylabel('Q [kVar]')
+
+legend('$M_p = 0$','$M_p = 0.2$','$M_p = 0.4$','$M_p = 0.6$','$M_p = 0.8$','$M_p = 1$','Interpreter','latex')
+
+%%
+
+phim_list_deg = 0:30:330;
+phim_list = phim_list_deg.*(pi/180);
+Mp_list = 0:0.2:1;
+
+figure(1), box on, hold on
+for phim = phim_list
+    [P, Q] = fcn_mphilines(Vs,Vdc,f,Rf,Lf,phim,Mp_list);
+    plot(P./1000,Q./1000,'.','LineWidth',2,'MarkerSize',10);  
+end
+    plot(0,0,'xk','LineWidth',2,'MarkerSize',10)
+axis equal
+xlabel('P [kW]')
+ylabel('Q [kVar]')
+
+legend('$\varphi_m = 0$','$\varphi_m = 30$','$M_p = 0.4$','$M_p = 0.6$','$M_p = 0.8$','$M_p = 1$','Interpreter','latex')
+
+
+
