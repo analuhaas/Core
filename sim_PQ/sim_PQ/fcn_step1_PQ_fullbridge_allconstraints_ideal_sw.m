@@ -173,7 +173,7 @@ while(end_criteria)
 
         if strcmp(sim_mode,'simulink')
             %get X model state variables (with simulink simulation)
-            blk = latest_sim_name + "/Sine Wave1";
+            blk = latest_sim_name + "/" + p.sine_block;
             set_param(blk,"Phase",string(phimod_loop))
             set_param(blk,"Amplitude",string(Mmod_loop))
 

@@ -10,8 +10,13 @@ close all, clear all, clc
 
 %% Inputs
 
-% Simulation file (ideal switches)
-p.sim_name = 'FBconverter_200kHz_ideal_20260421';
+% Simulation file
+% p.sim_name = 'FBconverter_200kHz_ideal_20260421'; p.sine_block = 'Sine Wave1'; % ideal switches
+p.sim_name = 'PQ_FBconverter_TWIST200kHz_noRL_20261020'; % TWIST MOSFETs + body diodes
+p.sine_block = 'Sine Wave';     % name of the modulation sine block in the model
+% noRL model: its InitFcn sets the TWIST parameters (twist_*), so ron_FET,
+% r_L, Lf, C, rC, Cf and rCf below are NOT used by that model (only by the
+% ideal equations). The AC source amplitude is fixed in the model (16.97 V).
 
 % External AC parameters
 p.Fnom = 50;                    % ac frequency [Hz]
@@ -53,8 +58,8 @@ lim.Iripple = 1.5;              % inductance current ripple limit [App] - not us
 scan.Mp_max = 0.58;             % max modulation amplitude (M_p)
 scan.Mp_min = 0.22;             % min modulation amplitude (M_p)
 scan.phim_max = 22*pi/180;      % max modulation phase (phi_m)
-scan.phim_min = 21*pi/180;     % min modulation phase (phi_m)
-% scan.phim_min = -22*pi/180;     % min modulation phase (phi_m)
+% scan.phim_min = 21*pi/180;     % min modulation phase (phi_m)
+scan.phim_min = 0*pi/180;     % min modulation phase (phi_m)
 
 % Steps checked with the ideal-equation dry run (opts.mode = 'ideal'):
 %   0.005 / 0.5deg coarse, 0.001 / 0.1deg fine          : 7039 points, borders within 0.6 VA
